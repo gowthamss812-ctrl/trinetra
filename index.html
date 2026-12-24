@@ -816,8 +816,8 @@ function planP(){
   return p;
 }
 let planCache=null;
-function buildPlan(track,start,len){
-  len=len||PLAN_LEN;const key=track+'|'+start+'|'+len;if(planCache&&planCache.key===key)return planCache.days;
+function buildPlan(track,start,len,dateFn,ck){
+  len=len||PLAN_LEN;dateFn=dateFn||(i=>shift(start,i));const key=track+'|'+start+'|'+len+'|'+(ck||'');if(planCache&&planCache.key===key)return planCache.days;
   const py=track==='python',days=[];
   const slots=(py?PY_DSA:DSA).flatMap(([n,c])=>Array(c).fill(n));
   let ti=0,di=0,proj=0,sdi=0,wkKeys=[];
@@ -825,7 +825,7 @@ function buildPlan(track,start,len){
   let jvi=0,lli=0,hli=0,lpi=0;const slow=len>PLAN_LEN;
   const lpNext=()=>LPS[(lpi++)%LPS.length];
   for(let i=0;i<len;i++){
-    const d=shift(start,i),w=dowOf(d),wk=Math.floor(i/7),T=[];
+    const d=dateFn(i),w=dowOf(d),wk=Math.floor(i/7),T=[];
     const add=(mand,kind,text,mins,x)=>T.push(Object.assign({id:'t'+T.length,mand,kind,text,mins},kind==='lp'?{topic:text.replace(/^Leadership Principle story: /,'').replace(/ \(.*$/,'')}:{},x||{}));
     if(py){
       if(w===1||w===2||w===4||(i===0&&w!==0&&w!==6)){
@@ -905,7 +905,13 @@ function buildPlan(track,start,len){
   planCache={key,days};return days;
 }
 const planLen=()=>S.track==='java'&&[243,365].includes(planP().len)?planP().len:PLAN_LEN;
-const planDays=()=>buildPlan(S.track||'python',planP().start,planLen());
+function planDate(i){const P=planP(),t=today();
+  if(i<P.day)return P.hist[i]||shift(P.start,i);
+  const base=P.pin&&P.pin.i===P.day?P.pin.d:t;
+  if(i===P.day)return base;
+  return shift(base>t?base:t,i-P.day);}
+const planDays=()=>{const P=planP(),hk=Object.keys(P.hist).length+':'+(P.hist[P.day-1]||'');return buildPlan(S.track||'python',P.start,planLen(),planDate,[P.day,P.pin?P.pin.d:'',today(),hk].join('|'))};
+const finishShift=()=>{const P=planP(),L=planLen();return daysBetween(shift(P.start,L-1),planDate(L-1))};
 const nToday=t=>{const d=today();return S.logs.filter(l=>l.d===d&&l.t===t).length};
 function autoDone(t){
   const d=today(),q=k=>{const x=(S.quiz||{})[k];return !!(x&&x.d===d)};
@@ -923,8 +929,9 @@ function autoDone(t){
 const MANUAL={manual:1,proj:1,mock:1,app:1,iv:1,jv:1,lld:1,hld:1,lp:1,oa:1};
 function taskDone(day,t){const m=(planP().done[day.i]||{})[t.id];return !!m||(day.i===planP().day&&autoDone(t))}
 function syncPlan(){
-  if(!S.track)return;const P=planP(),day=planDays()[P.day];if(!day)return;
-  let ch=false;day.tasks.forEach(t=>{if(!MANUAL[t.kind]&&autoDone(t)&&!(P.done[day.i]||{})[t.id]){P.done[day.i]=P.done[day.i]||{};P.done[day.i][t.id]=1;ch=true}});
+  if(!S.track)return;const P=planP();let ch=false;
+  if(P.day<planLen()&&!(P.pin&&P.pin.i===P.day)){P.pin={i:P.day,d:today()};planCache=null;ch=true}
+  const day=planDays()[P.day];if(!day){if(ch)setTimeout(persist,0);return}day.tasks.forEach(t=>{if(!MANUAL[t.kind]&&autoDone(t)&&!(P.done[day.i]||{})[t.id]){P.done[day.i]=P.done[day.i]||{};P.done[day.i][t.id]=1;ch=true}});
   if(ch)setTimeout(persist,0);
 }
 const mandDone=day=>day.tasks.filter(t=>t.mand).every(t=>taskDone(day,t));
@@ -983,9 +990,9 @@ function planCard(){
   if(planSel!=null&&(planSel<0||planSel>=days.length))planSel=null;
   const day=planSel!=null?days[planSel]:curDay,viewing=day.i!==curDay.i;
   const w0=Math.floor(day.i/7)*7,strip=days.slice(w0,w0+7).map(x=>{const st=P.hist[x.i]?'✓':x.i===P.day?'▶':x.i<P.day?'·':'';return `<button class="x" data-plansel="${x.i}" aria-pressed="${x.i===day.i}" style="flex:1 1 0;min-width:0;display:grid;gap:2px;padding:6px 2px;${x.i===day.i?'border-color:var(--gold,var(--g));':''}"><span style="font-size:12px" class="mut">${DOW[x.w]}</span><b style="font-size:14px">${x.i+1}</b><span style="font-size:12px">${st||'&nbsp;'}</span></button>`}).join('');
-  const cal=daysBetween(P.start,today()),behind=cal-P.day;
+  const behind=finishShift(),carried=!fin&&curDay.d<today(),rest=!!(P.rest||{})[today()];
   const mins=Math.floor(((S.time||{})[today()]||{t:0}).t/60),tg=targetMin(today());
-  const status=fin?'Plan complete. Well done.':behind>0?`${behind} day${behind===1?'':'s'} behind schedule`:behind<0?`${-behind} day${behind===-1?'':'s'} ahead`:'On schedule';
+  const status=fin?'Plan complete. Well done.':behind>0?`finish moved ${behind} day${behind===1?'':'s'} later`:behind<0?`${-behind} day${behind===-1?'':'s'} ahead`:'On schedule';
   const ok=!fin&&mandDone(curDay);
   const list=fin?'':day.tasks.map(t=>{const dn=taskDone(day,t);return `<li style="display:flex;justify-content:space-between;gap:8px 10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 240px">${dn?'✓ ':'○ '}${t.mand?'<b>Required:</b> ':''}${esc(t.text)} <span class="mut">· ${t.mins} min</span></span><span style="display:flex;gap:6px;margin-left:auto;flex:0 0 auto">${taskBtn(day,t)}</span></li>`}).join('');
   const weeks=[];for(let w=0;w<Math.ceil(L/7);w++)weeks.push(days.slice(w*7,w*7+7));
@@ -995,18 +1002,21 @@ function planCard(){
     <p class="mut" style="margin:0">${fin?`All ${L} days done.`:`Day ${curDay.i+1} of ${L} · ${esc(prettyD(curDay.d))} · ${esc(curDay.phase)} · ${status}`}</p>
     <div class="row" style="margin:10px 0 0;gap:4px;align-items:stretch;flex-wrap:nowrap" role="group" aria-label="Week ${Math.floor(day.i/7)+1}"><button class="x" data-planweek="-1" style="min-width:30px;padding:4px" aria-label="Previous week" ${w0===0?'disabled':''}>‹</button>${strip}<button class="x" data-planweek="1" style="min-width:30px;padding:4px" aria-label="Next week" ${w0+7>=L?'disabled':''}>›</button></div>
     <p class="mut" style="margin:6px 0 0">Week ${Math.floor(day.i/7)+1} · ${esc(day.phase)}${viewing?` · viewing Day ${day.i+1} (${esc(prettyD(day.d))}) · <button class="x" data-plansel="${curDay.i}" style="min-height:30px;padding:2px 10px">Back to today</button>`:''}</p>
-    ${fin?'':`<p style="margin:6px 0 0"><b>${L-P.day} days to go</b> <span class="mut">· target finish ${esc(prettyD(shift(P.start,L-1)))}${behind>0?' · at this pace '+esc(prettyD(shift(today(),L-P.day-1))):''}</span></p>`}
+    ${carried?`<p class="msg" style="margin:8px 0 0">Day ${curDay.i+1} was planned for ${esc(prettyD(curDay.d))}. It carried over to today, and the rest of your plan moved forward ${behind>0?behind+' day'+(behind===1?'':'s'):''} so nothing is skipped.</p>`:''}
+    ${rest?`<p class="msg" style="margin:8px 0 0">Rest day today. Your plan picks up tomorrow, and the finish date moves by one day.</p>`:''}
+    ${fin?'':`<p style="margin:6px 0 0"><b>${L-P.day} days to go</b> <span class="mut">· finish ${esc(prettyD(planDate(L-1)))}${behind?' (first planned '+esc(prettyD(shift(P.start,L-1)))+')':''}</span></p>`}
     <div class="wk" style="margin-top:10px"><span>Study time today</span><b><span id="tmToday">${mins}</span> / ${tg} min</b></div><div class="bar"><i id="tmBar" style="width:${Math.min(100,mins/tg*100)}%"></i></div>
     <p class="mut" style="margin:6px 0 0">Target: at least 1 hour on weekdays, 3 hours on Saturday and 3 hours on Sunday (revision day). Time counts while this page is open and you are active.</p>
     ${fin?'':`<ul class="plain" style="margin-top:10px">${list}</ul>
-    <div class="row" style="margin-top:10px"><button class="pri" data-plannext="1" ${ok?'':'disabled aria-disabled="true"'}>Go to day ${curDay.i+2}</button><span class="mut">${ok?'Required task done. You can move on.':'Finish the required task to unlock the next day.'}</span></div>`}
+    <div class="row" style="margin-top:10px"><button class="pri" data-plannext="1" ${ok?'':'disabled aria-disabled="true"'}>Go to day ${curDay.i+2}</button><span class="mut">${ok?'Required task done. You can move on.':'Finish the required task to unlock the next day.'}</span>${ok?'':`<button class="x" data-restday="1" aria-pressed="${rest}" style="margin-left:auto">${rest?'Undo rest day':'Rest day today'}</button>`}</div>
+    <p class="mut" style="margin:6px 0 0">Missed a day? Nothing is lost: unfinished tasks wait for you and the whole plan shifts forward automatically.</p>`}
     <details class="pat" style="margin-top:12px"><summary><b>Full ${L===365?'12':L===243?'8':'6'}-month plan (${Math.ceil(L/7)} weeks)</b></summary>${full}</details>
   </div>`;
 }
 function weekMins(){const out=[];for(let i=6;i>=0;i--){const d=shift(today(),-i);out.push([d,Math.floor(((S.time||{})[d]||{t:0}).t/60),targetMin(d)])}return out}
 function timeCard(){
   const wm=weekMins(),tot=wm.reduce((a,x)=>a+x[1],0),tg=wm.reduce((a,x)=>a+x[2],0);
-  const st0=S.timeStart||today(),under=wm.slice(0,6).filter(x=>x[0]>=st0&&x[1]<x[2]).length;
+  const st0=S.timeStart||today(),rd=(S.plans&&S.plans[S.track]&&S.plans[S.track].rest)||{},under=wm.slice(0,6).filter(x=>x[0]>=st0&&!rd[x[0]]&&x[1]<x[2]).length;
   const bars=wm.map(([d,m,t])=>{const p=Math.min(100,m/t*100),c=m>=t?'var(--ok,var(--g))':m>0?'var(--hot)':'var(--line)';return `<div style="display:grid;gap:4px;justify-items:center;flex:1"><div style="height:70px;width:100%;max-width:26px;background:var(--line);border-radius:6px;position:relative;overflow:hidden" title="${esc(prettyD(d))}: ${m} of ${t} min"><i style="position:absolute;left:0;right:0;bottom:0;height:${p}%;background:${c}"></i></div><span class="mut" style="font-size:12px">${DOW[dowOf(d)][0]}</span></div>`}).join('');
   return `<div class="card"><h2>Study time</h2><p class="mut">Last 7 days: ${Math.round(tot/6)/10} h of ${Math.round(tg/6)/10} h target</p>
     <div style="display:flex;gap:6px;align-items:end;margin-top:8px" role="img" aria-label="Minutes studied each of the last 7 days">${bars}</div>
@@ -1054,7 +1064,7 @@ function todayDid(){
 function planSummary(){
   if(!S.track)return null;
   const P=planP(),days=planDays(),day=days[Math.min(P.day,days.length-1)],m=day&&day.tasks.find(t=>t.mand);
-  return {day:P.day+1,tot:planLen(),behind:daysBetween(P.start,today())-P.day,mand:m?m.text:'',mandDone:day?mandDone(day):true,start:P.start};
+  return {day:P.day+1,tot:planLen(),behind:finishShift(),rest:!!(P.rest||{})[today()],finish:planDate(planLen()-1),mand:m?m.text:'',mandDone:day?mandDone(day):true,start:P.start};
 }
 // Active study time: counted every 15 seconds while the page is visible and used.
 let lastAct=Date.now(),tmDirty=0;
@@ -1080,7 +1090,7 @@ setInterval(()=>{
   const bar=document.getElementById('tmBar');if(bar)bar.style.width=Math.min(100,r.t/60/targetMin(d)*100)+'%';
   if(tmDirty>=8){tmDirty=0;quietSave()}
 },15000);
-window.TRINETRA_PLAN=(len)=>buildPlan('java',today(),len).map(d=>({w:d.wk,ph:d.phase,t:d.tasks.map(t=>[t.mand?1:0,t.kind,t.n||0,t.topic||''])}));
+window.TRINETRA_PLAN=(len)=>buildPlan('java',today(),len,null,'dbg'+len).map(d=>({w:d.wk,ph:d.phase,t:d.tasks.map(t=>[t.mand?1:0,t.kind,t.n||0,t.topic||''])}));
 window.TRINETRA_TIME=()=>JSON.parse(JSON.stringify(S.time||{}));
 window.TRINETRA_FLUSH=async()=>{if(tmDirty){tmDirty=0;dirty=true;S.updated=Date.now()}try{await flush()}catch(e){}};
 
@@ -1651,7 +1661,7 @@ function boardBand(){
     const bars=wk.map(([d,m,t])=>`<i title="${esc(d)}: ${m} of ${t} min" style="display:inline-block;width:12px;height:${Math.max(3,Math.min(28,m/t*28))}px;margin-right:3px;border-radius:3px;background:${m>=t?'var(--ok,var(--g))':m>0?'var(--hot)':'var(--line)'}"></i>`).join('');
     const did=!stale&&b.did&&b.did.length?b.did:[];
     const flags=(b.secs||[]).filter(x=>x[5]==='Needs improvement'||x[5]==='Too little time');
-    const plLine=pl?`Plan day ${pl.day} of ${pl.tot} · ${pl.behind>0?`<b style="color:var(--hot)">${pl.behind} day${pl.behind===1?'':'s'} behind</b>`:pl.behind<0?`${-pl.behind} ahead`:'on schedule'}`:'No plan started yet';
+    const plLine=pl?`Plan day ${pl.day} of ${pl.tot} · ${pl.behind>0?`<b style="color:var(--hot)">finish moved ${pl.behind} day${pl.behind===1?'':'s'} later</b>`:pl.behind<0?`${-pl.behind} day${pl.behind===-1?'':'s'} ahead`:'on schedule'}${pl.finish?` · finishes ${esc(prettyD(pl.finish))}`:''}${pl.rest&&!stale?' · <b>rest day today</b>':''}`:'No plan started yet';
     return `<li style="display:block;padding:14px 0"><div class="row" style="justify-content:space-between"><b>${i+1}. ${esc(nm2)}</b><span>${esc(tr)} · ${b.xp} XP · ${b.streak}-day streak</span></div>
     <p style="margin:6px 0 0">${plLine}${pl&&pl.mand?` · today's required task: ${pl.mandDone&&!stale?'<span style="color:var(--ok,var(--g))">✓ done</span>':'<span style="color:var(--hot)">not done</span>'} <span class="mut">(${esc(pl.mand)})</span>`:''}</p>
     <div class="wk" style="margin-top:6px"><span>Study time today</span><b style="color:${tmin>=tgt?'var(--ok,var(--g))':'inherit'}">${tmin} / ${tgt} min</b></div><div class="bar"><i style="width:${Math.min(100,tmin/tgt*100)}%"></i></div>
@@ -1820,6 +1830,7 @@ document.addEventListener('click',async e=>{
   if(b.dataset.plansel!==undefined){planSel=+b.dataset.plansel;if(planSel===planP().day)planSel=null;render();const el=document.getElementById('plan');if(el&&el.scrollIntoView&&b.closest('details'))el.scrollIntoView();return}
   if(b.dataset.planweek){const L=planLen(),cur=planSel!=null?planSel:planP().day;planSel=Math.max(0,Math.min(L-1,Math.floor(cur/7)*7+7*(+b.dataset.planweek)));if(planSel===planP().day)planSel=null;render();return}
   if(b.dataset.ptopen){const [d,id]=b.dataset.ptopen.split('|');sheet={t:'ptask',day:+d,id};renderSheet();return}
+  if(b.dataset.restday){const P=planP();P.rest=P.rest||{};const t=today();if(P.rest[t])delete P.rest[t];else P.rest[t]=1;persist();return}
   if(b.dataset.planlen){const P=planP();P.len=+b.dataset.planlen;planCache=null;planSel=null;persist();return}
   if(b.dataset.plannext){const P=planP(),day=planDays()[P.day];if(!day||!mandDone(day))return;P.done[day.i]=P.done[day.i]||{};day.tasks.forEach(t=>{if(taskDone(day,t))P.done[day.i][t.id]=1});P.hist[day.i]=today();P.day=day.i+1;planSel=null;persist();const el=document.getElementById('plan');if(el&&el.scrollIntoView)el.scrollIntoView();return}
   if(b.dataset.wtest!==undefined){const day=planDays()[+b.dataset.wtest],t=day&&day.tasks.find(x=>x.kind==='wtest');if(t)startQuiz(t.qkey,t.text.replace(/ \(.*$/,''),weekQs(t.keys));return}
