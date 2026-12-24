@@ -6,6 +6,8 @@
   const LS=['trinetraPub','trinetraName','trinetraTrack','trinetraDraftName'];
   let sb=null,session=null,booted=false,isOwnerFlag=null;
   window.TRINETRA_HOSTED=true;
+  const THEME=':root{color-scheme:dark;--bg:#0a1024;--ink:#f1f3fa;--mut:#9aa6cc;--line:#243263;--card:#141f44;--mist:#1a2552;--g:#8c2440;--g2:#e8b9c5;--hot:#ef8354;--gold:#d4a340;--navy:#0f1a3a;--ok:#4cc38a}\n:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}\nhtml{scroll-behavior:smooth}body{background:var(--bg);color:var(--ink)}\n.hero{background:var(--navy);color:#fff;border-bottom:4px solid var(--gold)}\n.hero .mut,.save{color:#c3cbe6}.stat{background:#1a2552;border:1px solid #2a3a72}.stat span{color:var(--gold)}\n.navl{color:#fff;background:rgba(255,255,255,.06);border:1px solid #2e3d73;transition:border-color .15s,background-color .15s}.navl:hover{border-color:var(--gold);background:rgba(212,163,64,.1)}\n.card{background:var(--card);border-color:var(--line);transition:border-color .2s,box-shadow .2s}.card:hover{border-color:#34457f;box-shadow:0 14px 34px -20px rgba(0,0,0,.9)}\nbutton{background:#18234d;border-color:#2e3d73;color:var(--ink);transition:background-color .15s,border-color .15s,transform .1s}button:hover:not([disabled]){border-color:#5163a8;background:#1e2b5c}button:active:not([disabled]){transform:scale(.97)}\nbutton.pri{background:var(--g);border-color:var(--g);color:#fff}button.pri:hover:not([disabled]){background:#a62e50;border-color:#a62e50}button[disabled]{opacity:.55;cursor:not-allowed}\nbutton:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--gold);outline-offset:2px}\ninput,select,textarea{background:#0f1836;border-color:#2e3d73;color:var(--ink)}\n.tile{background:#0f1836;transition:transform .15s,border-color .15s}.tile:hover{transform:translateY(-2px);border-color:var(--gold)}.tile i{background:#1d2a5c}.tile.done i{background:rgba(212,163,64,.28)}\n.bar{background:#1a2552}.bar i{background:linear-gradient(90deg,#8c2440,#d4a340);transition:width .6s cubic-bezier(.2,.8,.2,1)}\n.got{color:var(--gold)}.cur{outline:2px solid var(--gold)}.probs a{color:var(--gold)}\n.opt{background:#0f1836}.opt.ok{background:#1f7a52;border-color:#1f7a52;color:#fff}.opt.bad{background:#a8324a;border-color:#a8324a}\n#gate{background:var(--navy)}#sheet{background:rgba(4,8,20,.62)}.panel{background:var(--bg)}.pat{background:#141f44}\n.bub.ai{background:#1a2552}.bub.me{background:var(--g)}.msg{color:var(--ink)}\n#route [stroke="#9ee8c4"]{stroke:var(--gold)}#route [stroke="#00663b"]{stroke:var(--g)}#route [fill="#00a862"]{fill:var(--g)}#route [fill="#eafff4"]{fill:#e6e9f5}\n#ttbar{background:#0a1024!important;border-bottom:1px solid #243263!important}#ttbar .ttb{border-color:#2e3d73!important}#ttbar .ttb:hover{border-color:var(--gold)!important}#ttbar .ttb.on{background:#1a2552!important;border-color:var(--gold)!important;color:#fff}\ndetails>summary{cursor:pointer}\n@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}';
+  (function(){const st=document.createElement('style');st.id='theme';st.textContent=THEME;(document.head||document.documentElement).appendChild(st)})();
   const table=p=>p==='board'?'board':p==='msgs'?'msgs':p.indexOf('data/users/')===0?'states':null;
   const fail=e=>{throw e instanceof Error?e:new Error((e&&e.message)||'Request failed')};
   function docRef(col,id){
@@ -31,12 +33,25 @@
     canEdit:async()=>USER.isOwner(), profiles:async ids=>Object.fromEntries((ids||[]).map(i=>[i,{name:''}]))
   };
   window.claude={use:async n=>n==='db'?DB:n==='user'?USER:null};
-  window.TRINETRA_SIGNOUT=async()=>{try{await sb.auth.signOut()}catch(e){}LS.forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});location.reload()};
+  const VKEY='trinetraView';
+  const getView=()=>{try{return sessionStorage.getItem(VKEY)||'owner'}catch(e){return 'owner'}};
+  window.TRINETRA_GO=async v=>{
+    if(window.TRINETRA_FLUSH){try{await window.TRINETRA_FLUSH()}catch(e){}}else await new Promise(r=>setTimeout(r,1000));
+    try{sessionStorage.setItem(VKEY,v)}catch(e){}location.reload()};
+  function topBar(owner){
+    if(!document.getElementById('ttcss')){const st=document.createElement('style');st.id='ttcss';st.textContent='#ttbar{position:relative;z-index:40;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center;padding:8px 12px;background:var(--bg,#fff);border-bottom:1px solid var(--line,rgba(127,127,127,.3))}#ttbar .ttb{font:inherit;font-size:14px;padding:6px 12px;min-height:36px;border-radius:8px;border:1px solid var(--line,rgba(127,127,127,.4));background:transparent;color:inherit;cursor:pointer}#ttbar .ttb.on{font-weight:600;background:var(--card,rgba(127,127,127,.15))}#ttbar .who{margin-right:auto;font-size:13px;opacity:.75}';document.head.appendChild(st)}
+    let el=document.getElementById('ttbar');if(!el){el=document.createElement('nav');el.id='ttbar';el.setAttribute('aria-label','Account');document.body.insertBefore(el,document.body.firstChild)}
+    const v=getView(),go=(id,l)=>`<button class="ttb${v===id?' on':''}" data-ttgo="${id}"${v===id?' aria-current="page"':''}>${l}</button>`;
+    el.innerHTML=`<span class="who">${esc((session&&session.user&&session.user.email)||'')}</span>`+(owner?go('owner','My dashboard')+go('python','Python track')+go('java','Java track')+go('team','Team board'):'')+'<button class="ttb" data-signout="1">Sign out</button>';
+  }
+  window.TRINETRA_SIGNOUT=async()=>{try{if(window.TRINETRA_FLUSH)await window.TRINETRA_FLUSH()}catch(e){}try{sessionStorage.removeItem(VKEY)}catch(e){}try{await sb.auth.signOut()}catch(e){}LS.forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});location.reload()};
   async function boot(){
     if(booted)return;booted=true;
     try{const a=document.activeElement;if(a&&a.blur)a.blur()}catch(e){}
     let owner=false;try{owner=await USER.isOwner()}catch(e){}
-    if(owner)return bootOwner();
+    topBar(owner);
+    if(owner&&getView()==='owner')return bootOwner();
+    window.TRINETRA_VIEW=owner?getView():null;
     try{const prev=localStorage.getItem('trinetraUser');if(prev!==session.user.id){LS.forEach(k=>localStorage.removeItem(k));localStorage.setItem('trinetraUser',session.user.id)}}catch(e){}
     try{const a=document.activeElement;if(a&&a.blur)a.blur()}catch(e){}
     root().innerHTML='';
@@ -99,7 +114,8 @@
     }catch(e){say(nice(e))}
   }
   document.addEventListener('submit',e=>{if(e.target&&e.target.id==='authForm'){e.preventDefault();e.stopImmediatePropagation();submit()}},true);
-  document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('button');if(!b||booted&&!b.dataset.signout&&!b.dataset.exportme&&!b.dataset.exportboard)return;
+  document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('button');if(!b||booted&&!b.dataset.signout&&!b.dataset.exportme&&!b.dataset.exportboard&&!b.dataset.ttgo)return;
+    if(b.dataset.ttgo){e.stopImmediatePropagation();if(b.getAttribute('aria-current'))return;b.disabled=true;window.TRINETRA_GO(b.dataset.ttgo);return}
     if(b.dataset.amode){e.stopImmediatePropagation();screen(b.dataset.amode)}
     else if(b.dataset.forgot){e.stopImmediatePropagation();const email=((document.getElementById('aEmail')||{}).value||'').trim();if(!/^\S+@\S+\.\S+$/.test(email))return say('Type your email above first.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});say(error?nice(error):'Check your email for a reset link.')}
     else if(b.type==='submit'&&b.form&&b.form.id==='authForm'){e.preventDefault();e.stopImmediatePropagation();submit()}
