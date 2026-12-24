@@ -1872,6 +1872,102 @@ const LPL={
 'Success and Scale Bring Broad Responsibility':{x:'Think about the wider impact of your work on customers, communities and the world, and be careful with that responsibility.',look:'You considered security, privacy, accessibility or wider effects of a decision, not only the feature.',story:'S: A new feature logged full customer addresses. A: I flagged the privacy risk, masked the data in logs and added a check in code review. R: We avoided storing personal data we did not need, and the check is now standard.',q:['Tell me about a time you considered the wider impact of a technical decision.','Tell me about a time you protected customer data or privacy.','How do you think about the side effects of what you build?']}
 };
 
+// Daily recap extras per Python topic: iv = [real interview question, model answer], sc = easy example scenario, cc = cheat code to remember it
+const PYR={
+'Variables and types':{iv:['What is the difference between == and is?','== compares values; is checks whether both names point to the same object. Use is only for None: if x is None.'],sc:'A script reads "42" from a file. It is a str, so int("42") + 1 gives 43, while "42" + 1 raises a TypeError.',cc:'A variable is a label on a box, not the box. type() reads the box.'},
+'Strings and f-strings':{iv:['How do you reverse a string in Python?','s[::-1]. Strings are immutable, so this builds a new reversed string.'],sc:'An automation email: f"Hi {name.title()}, your report for {date:%d %b} is ready".',cc:'f in front, braces inside: f"{what you want}". String methods always return a new string.'},
+'Indexing and slicing':{iv:['What does lst[::-1] do, and lst[-2:]?','lst[::-1] makes a reversed copy; lst[-2:] gives the last two items.'],sc:'File names like "report_2026.csv": name[-4:] is ".csv" and name[:-4] is "report_2026".',cc:'Start is in, stop is out: s[a:b] goes up to b but not b. -1 is the last.'},
+'Lists':{iv:['What is the difference between append and extend?','append adds one item (even a whole list as one item); extend adds each item from another iterable.'],sc:'Collecting failed server names in a loop: failed.append(host), then report len(failed) at the end.',cc:'Lists are ordered and changeable: [ ] brackets, append to add, pop to remove.'},
+'Dicts and sets':{iv:['How do you count how often each word appears?','Use a dict: counts[w] = counts.get(w, 0) + 1, or collections.Counter(words).'],sc:'Removing duplicate emails: unique = set(emails). Looking up a user by id: users[user_id].',cc:'Dict = key to value, instant lookup. Set = unique items only, instant "in" check.'},
+'Conditions':{iv:['What values are falsy in Python?','False, None, 0, 0.0, empty string "", and empty collections [], {}, set(). Everything else is truthy.'],sc:'if not rows: print("No data today") works because an empty list is falsy.',cc:'Empty means False. if x: asks "does x have something in it?"'},
+'Loops, break and continue':{iv:['What does the else on a for loop do?','It runs only if the loop finished without hitting break, which is handy for "searched and not found".'],sc:'Scanning log lines: continue skips blank lines, break stops at the first "FATAL".',cc:'break = leave the loop now. continue = skip to the next round.'},
+'Functions and default arguments':{iv:['Why is def f(items=[]) a bug?','The default list is created once and shared across calls, so it keeps growing. Use items=None, then items = items or [].'],sc:'def send_report(to, cc=None, retries=3): callers only pass what changes.',cc:'Never use a mutable default. Use None, then create it inside.'},
+'*args and **kwargs':{iv:['What are *args and **kwargs?','*args collects extra positional arguments into a tuple; **kwargs collects extra keyword arguments into a dict.'],sc:'A logging wrapper: def log_call(fn, *args, **kwargs): print(args, kwargs); return fn(*args, **kwargs).',cc:'One star = a tuple of values. Two stars = a dict of name=value.'},
+'Errors and exceptions':{iv:['What is the order of try, except, else and finally?','try runs the risky code; except handles errors; else runs only if there was no error; finally always runs, even after return.'],sc:'Reading a config file: except FileNotFoundError: use defaults; finally: close resources.',cc:'Catch the specific error you expect. finally always runs.'},
+'Mutable vs immutable':{iv:['Which built-in types are immutable?','int, float, str, tuple, frozenset and bool. list, dict and set are mutable.'],sc:'Passing a list to a function that appends to it changes the caller\'s list too, but reassigning a string inside does not.',cc:'Mutable can change in place (list, dict, set). Immutable makes a new object (str, int, tuple).'},
+'Shallow vs deep copy':{iv:['What is the difference between copy() and deepcopy()?','copy() makes a new outer object but shares the inner objects; deepcopy() copies everything recursively.'],sc:'Copying a nested config dict to change one setting: use copy.deepcopy, or the original changes too.',cc:'Shallow copies the box, not what is inside it. Deep copies all the boxes.'},
+'List comprehensions':{iv:['Write squares of the even numbers from 1 to 10 in one line.','[n * n for n in range(1, 11) if n % 2 == 0] gives [4, 16, 36, 64, 100].'],sc:'Cleaning a list: emails = [e.strip().lower() for e in raw if "@" in e].',cc:'[what for each in where if keep]: read it as "give me what, for each, if keep".'},
+'Generators and yield':{iv:['Why use a generator instead of a list?','It produces items one at a time, so memory stays small even for huge files or endless streams.'],sc:'Reading a 5 GB log file: def lines(p): with open(p) as f: for line in f: yield line.',cc:'yield = hand over one item and pause. A list holds everything; a generator holds one at a time.'},
+'Decorators':{iv:['What is a decorator?','A function that takes a function and returns a wrapped version, adding behaviour like timing, logging or retries without changing the original.'],sc:'@retry(3) on a function that calls a flaky API, so failures retry automatically.',cc:'@decorator is just f = decorator(f): wrap it, add something, return it.'},
+'Classes and inheritance':{iv:['What does super() do?','It calls the parent class\'s method, usually super().__init__(...) to set up the parent\'s part of the object.'],sc:'class AdminUser(User): inherits login() and adds delete_user().',cc:'class Child(Parent): gets everything from Parent; override what is different.'},
+'Magic methods':{iv:['What is the difference between __str__ and __repr__?','__str__ is the friendly text for users (print); __repr__ is the precise text for developers, ideally enough to recreate the object.'],sc:'def __len__(self): return len(self.items) lets you call len(cart).',cc:'Double underscore methods plug your class into Python: len(), print(), ==, +.'},
+'Context managers (with)':{iv:['Why use with open(...)?','The file closes automatically when the block ends, even if an error happens inside it.'],sc:'with db.transaction(): two updates either both commit or both roll back.',cc:'with = open, use, and always clean up, error or not.'},
+'Paths with pathlib':{iv:['How do you list every .csv file in a folder, including subfolders?','list(Path("data").rglob("*.csv")).'],sc:'Moving yesterday\'s reports: for p in Path("reports").glob("*.pdf"): p.rename(archive / p.name).',cc:'Path("a") / "b" joins paths safely on any OS. glob for one folder, rglob for all subfolders.'},
+'JSON and CSV':{iv:['json.load vs json.loads?','load reads from a file object; loads reads from a string. The same pair exists for dump and dumps.'],sc:'Turning an API response into a spreadsheet: csv.DictWriter(f, fieldnames=rows[0].keys()).writerows(rows).',cc:'The s means string: loads and dumps work with text; load and dump work with files.'},
+'Logging':{iv:['Why use logging instead of print?','Levels (DEBUG to ERROR), timestamps, output to files or monitoring, and you can turn detail up or down without changing code.'],sc:'A nightly script logs INFO for each step and ERROR with the traceback (logger.exception) when a step fails.',cc:'print is for you now; logging is for whoever debugs it at 2 a.m.'},
+'Scripts on a schedule':{iv:['How would you run a Python script every day at 6 a.m.?','A cron entry (0 6 * * * python3 /path/job.py) on Linux, Task Scheduler on Windows, or a scheduler in the cloud such as a scheduled Lambda.'],sc:'A daily job pulls yesterday\'s sales from an API and emails a CSV to the team.',cc:'Cron reads minute, hour, day, month, weekday: "0 6 * * *" = 6:00 every day.'},
+'HTTP and status codes':{iv:['What do 200, 201, 400, 401, 403, 404 and 500 mean?','OK, Created, Bad request, Not logged in, Not allowed, Not found, Server error.'],sc:'Your script gets a 429: the API says "too many requests", so wait and retry.',cc:'2xx worked, 4xx you made a mistake, 5xx the server did.'},
+'Calling an API with requests':{iv:['Why set a timeout on requests.get?','Without it, a hung server can block your script forever. Always pass timeout=10 or similar.'],sc:'r = requests.get(url, params={"page": 1}, timeout=10); r.raise_for_status(); data = r.json().',cc:'Get, check (raise_for_status), then read (.json()). Always add a timeout.'},
+'Tokens and secrets':{iv:['Where should an API key live?','In an environment variable or a secrets manager, read with os.environ, never written in the code or pushed to Git.'],sc:'headers = {"Authorization": f"Bearer {os.environ[\'API_TOKEN\']}"}.',cc:'Secrets live outside the code: env vars in, Git out.'},
+'Paging through results':{iv:['How do you fetch all results from a paginated API?','Loop: request a page, collect items, follow the next cursor or page number until there is none.'],sc:'while url: r = requests.get(url, timeout=10).json(); rows += r["items"]; url = r.get("next").',cc:'Keep asking for the next page until the API says there is no next.'},
+'SELECT, WHERE and ORDER BY':{iv:['Write a query for the 5 most recent orders over 100.','SELECT * FROM orders WHERE total > 100 ORDER BY created_at DESC LIMIT 5;'],sc:'Finding today\'s failed jobs: SELECT name FROM jobs WHERE status = \'FAILED\' AND run_date = CURRENT_DATE;',cc:'SELECT what, FROM where, WHERE which rows, ORDER BY how sorted.'},
+'GROUP BY and HAVING':{iv:['WHERE vs HAVING?','WHERE filters rows before grouping; HAVING filters groups after aggregation, for example HAVING COUNT(*) > 5.'],sc:'Customers with more than 3 orders: SELECT customer_id, COUNT(*) FROM orders GROUP BY customer_id HAVING COUNT(*) > 3;',cc:'WHERE before the groups, HAVING after the groups.'},
+'JOIN':{iv:['INNER JOIN vs LEFT JOIN?','INNER keeps only rows that match in both tables; LEFT keeps every row from the left table and fills NULL where there is no match.'],sc:'Users who never ordered: LEFT JOIN orders and keep rows WHERE orders.id IS NULL.',cc:'INNER = only matches. LEFT = everything on the left, plus matches.'},
+'Second-highest salary':{iv:['Find the second-highest salary.','SELECT MAX(salary) FROM employees WHERE salary < (SELECT MAX(salary) FROM employees); or DENSE_RANK() = 2.'],sc:'The same trick finds the second-largest order or the runner-up score.',cc:'Second highest = the highest of everything below the highest.'},
+'Safe queries and transactions':{iv:['How do you prevent SQL injection?','Use parameterised queries (cursor.execute("... WHERE id = %s", (user_id,))), never string formatting.'],sc:'Moving money: debit and credit inside one transaction, so a crash in between leaves neither applied.',cc:'Never build SQL with f-strings. Transactions are all or nothing.'},
+'Routes and path parameters':{iv:['Path parameter vs query parameter?','A path parameter identifies a resource (/users/42); a query parameter filters or options (/users?city=Pune).'],sc:'@app.get("/orders/{order_id}") returns one order; /orders?status=open lists open ones.',cc:'Path says which one; query says how or which kind.'},
+'Request bodies and validation':{iv:['How does FastAPI validate a request body?','You declare a Pydantic model; FastAPI parses the JSON and returns a 422 with clear errors if fields are missing or the wrong type.'],sc:'class NewUser(BaseModel): email: EmailStr; age: int = Field(ge=18).',cc:'Describe the shape once (Pydantic); FastAPI checks every request for you.'},
+'Database CRUD with an ORM':{iv:['What is an ORM and one risk of using it?','It maps tables to classes so you write Python instead of SQL. Risk: hidden extra queries (the N+1 problem) if you are not careful.'],sc:'Create, read, update and delete a Task: session.add(task); session.commit(); session.get(Task, 5).',cc:'CRUD = Create, Read, Update, Delete. Always commit, always close the session.'},
+'Login with JWT':{iv:['What is inside a JWT, and is it encrypted?','A header, a payload of claims (user id, expiry) and a signature. It is signed, not encrypted, so never put secrets in it.'],sc:'Login returns a token; every later request sends Authorization: Bearer <token>, and the server checks the signature and expiry.',cc:'JWT = a signed ID card: anyone can read it, nobody can forge it.'},
+'Testing with pytest':{iv:['What is a pytest fixture?','A reusable setup function, such as a test database or client, injected into tests by naming it as a parameter.'],sc:'def test_total_never_negative(): assert apply_coupon(500, 800) == 0.',cc:'Test names say the rule; assert proves it. Fixtures do the setup.'},
+'GIL, threads and processes':{iv:['What is the GIL and when do threads still help?','The Global Interpreter Lock lets one thread run Python code at a time. Threads still help for I/O waits (APIs, files); use processes for CPU-heavy work.'],sc:'Downloading 100 files: ThreadPoolExecutor. Resizing 1,000 images: ProcessPoolExecutor.',cc:'Waiting (I/O)? Threads. Thinking (CPU)? Processes.'},
+'async and await':{iv:['When is async faster than plain code?','When you do many I/O waits at once, like hundreds of API calls; await lets other tasks run while one waits. It does not speed up CPU work.'],sc:'results = await asyncio.gather(*(fetch(u) for u in urls)) fetches all URLs concurrently.',cc:'await = "I am waiting, let someone else run." gather = run them together.'},
+'Speed of lookups':{iv:['Why is x in a_set faster than x in a_list?','A set uses hashing, so lookup is O(1) on average; a list checks items one by one, O(n).'],sc:'Checking 1 million ids against a blocklist: convert the blocklist to a set first.',cc:'Lists search, sets and dicts jump straight there.'},
+'Git and pull requests':{iv:['merge vs rebase?','merge keeps history and adds a merge commit; rebase replays your commits on top of the latest main for a straight history. Never rebase shared branches.'],sc:'git checkout -b fix-report-date, commit, push, open a pull request, address review comments, merge.',cc:'Branch, commit small, push, PR, review, merge.'},
+'Calling an LLM API':{iv:['What should you handle when calling an LLM API in production?','Timeouts, retries with backoff for rate limits, token limits and cost, and checking the output before using it.'],sc:'A script sends a support ticket to the model and asks for a one-line summary and a category.',cc:'Send clear instructions plus the data; check what comes back before trusting it.'},
+'JSON output you can trust':{iv:['How do you get reliable JSON from a language model?','Ask for an exact schema, use the API\'s structured-output or JSON mode where available, then parse and validate it with Pydantic, retrying on failure.'],sc:'Extract {"name", "date", "amount"} from invoices, validated so a bad reply is caught, not saved.',cc:'Ask for a shape, then validate the shape. Never trust raw text.'},
+'Prompts for work tasks':{iv:['What makes a good prompt for a work task?','The role and goal, the input data, the exact output format, constraints, and one or two examples.'],sc:'"You are a QA engineer. From this bug report, write 3 test cases as a table with steps and expected results."',cc:'Who, what, with what, in what format, plus an example.'},
+'RAG in one minute':{iv:['What is RAG and why use it?','Retrieval-augmented generation: search your own documents for relevant passages and give them to the model, so answers use current, private facts.'],sc:'An internal help bot finds the 3 most relevant policy paragraphs and answers only from them, citing the source.',cc:'Retrieve first, then generate. The model answers from what you found.'}
+};
+
+// ===== Daily recap test (required) and festival greetings =====
+const OCCASIONS={'12-25':'Happy Christmas','01-01':'Happy New Year','01-14':'Happy Sankranti','01-26':'Happy Republic Day','08-15':'Happy Independence Day','10-02':'Happy Gandhi Jayanti','12-31':'Happy New Year\'s Eve'};
+const occasion=()=>OCCASIONS[today().slice(5)]||'';
+function recapSource(){
+  const t=today();
+  if(S.track==='python'){
+    const ds=Object.values(S.pyc||{}).filter(d=>d<t).sort();if(!ds.length)return null;const d=ds[ds.length-1];
+    const keys=PYC_ALL.filter(u=>(S.pyc||{})[u.key]===d).map(u=>u.key);
+    return keys.length?{d,keys,py:true}:null;
+  }
+  const ls=S.logs.filter(l=>(l.t==='jv'||l.t==='lld')&&l.topic&&LEARN[l.topic]&&l.d<t);if(!ls.length)return null;
+  const d=ls.map(l=>l.d).sort().pop();const keys=[...new Set(ls.filter(l=>l.d===d).map(l=>l.topic))];
+  return {d,keys,py:false};
+}
+function recapTask(){
+  if(!S.track)return null;const src=recapSource();if(!src)return null;
+  const q=(S.quiz||{})['recap|'+src.d];if(q&&q.d!==today())return null;   // finished on an earlier day
+  const n=src.keys.length;
+  return {id:'rc'+src.d,mand:true,kind:'recap',src:src.d,keys:src.keys,mins:Math.min(15,Math.max(10,n+4)),text:`Recap test: ${n} topic${n===1?'':'s'} from ${prettyD(src.d)}, with a real interview question and a cheat code for each`};
+}
+function recapQs(src){
+  let qs;
+  if(src.py){
+    const us=src.keys.map(k=>PYC_ALL.find(u=>u.key===k)).filter(Boolean).slice(0,12);
+    qs=us.map(u=>({q:u.k==='out'?'What does this print?':u.q,opts:shuffle(u.o),a:u.o[0],why:u.w,code:u.k==='out'?u.c:''}));
+    const extra=seeded(src.d,PY_IVQ).slice(0,Math.max(2,10-qs.length)).map(([q,o,why])=>({q,opts:shuffle(o),a:o[0],why,code:''}));
+    qs=qs.concat(extra);
+  }else{
+    qs=src.keys.map(k=>LEARN[k]).filter(Boolean).map(L=>({q:L.m[0],opts:shuffle(L.m[1]),a:L.m[1][0],why:L.m[2],code:''}));
+  }
+  return shuffle(qs).slice(0,15);
+}
+function recapCards(keys,py){
+  return `<h3 style="margin:18px 0 6px">Remember these for real interviews</h3>`+keys.map(k=>{
+    if(py){const u=PYC_ALL.find(x=>x.key===k),R=u&&PYR[u.t];if(!R)return '';
+      return `<div class="pat" style="margin-top:10px"><b>${esc(u.t)}</b>
+      <p style="margin:8px 0 0"><span class="got">Real interview question:</span> ${esc(R.iv[0])}</p>
+      <details style="margin-top:4px"><summary class="mut">Say your answer out loud, then tap to check</summary><p style="margin:6px 0 0">${esc(R.iv[1])}</p></details>
+      <p style="margin:8px 0 0"><span class="got">Example:</span> ${esc(R.sc)}</p>
+      <p style="margin:8px 0 0"><span class="got">Cheat code:</span> <b>${esc(R.cc)}</b></p></div>`}
+    const L=LEARN[k];if(!L)return '';
+    return `<div class="pat" style="margin-top:10px"><b>${esc(k)}</b>
+      <p style="margin:8px 0 0"><span class="got">Real interview question:</span> ${esc(L.q[0][0])}</p>
+      <details style="margin-top:4px"><summary class="mut">Say your answer out loud, then tap to check</summary><p style="margin:6px 0 0">${esc(L.q[0][1])}</p></details>
+      <p style="margin:8px 0 0"><span class="got">Example:</span> ${esc(L.s)}</p>
+      <p style="margin:8px 0 0"><span class="got">Cheat code:</span> <b>${esc(L.m[2])}</b></p></div>`}).join('');
+}
+
 // ===== 6-month day-by-day plan, study time, section results =====
 const PLAN_LEN=182;
 const HLD=['URL shortener','Rate limiter','Chat app','News feed','Notifications','Distributed cache','Video streaming','Ride sharing','E-commerce checkout and orders','Inventory and warehouse system','Payment system','Search autocomplete','Web crawler','Distributed key-value store','Distributed message queue','File storage (S3 / Dropbox)','Ticket or hotel booking','Leaderboard and top-K','Metrics and logging system','Ad click aggregation'];
@@ -1990,12 +2086,15 @@ function planDate(i){const P=planP(),t=today();
   const base=P.pin&&P.pin.i===P.day?P.pin.d:t;
   if(i===P.day)return base;
   return shift(base>t?base:t,i-P.day);}
-const planDays=()=>{const P=planP(),hk=Object.keys(P.hist).length+':'+(P.hist[P.day-1]||'');return buildPlan(S.track||'python',P.start,planLen(),planDate,[P.day,P.pin?P.pin.d:'',today(),hk].join('|'))};
+const planDays=()=>{const P=planP(),hk=Object.keys(P.hist).length+':'+(P.hist[P.day-1]||'');const days=buildPlan(S.track||'python',P.start,planLen(),planDate,[P.day,P.pin?P.pin.d:'',today(),hk].join('|'));
+  const rc=recapTask(),cur=days[P.day];if(!rc||!cur)return days;
+  const out=days.slice();out[P.day]=Object.assign({},cur,{tasks:[rc].concat(cur.tasks)});return out};
 const finishShift=()=>{const P=planP(),L=planLen();return daysBetween(shift(P.start,L-1),planDate(L-1))};
 const nToday=t=>{const d=today();return S.logs.filter(l=>l.d===d&&l.t===t).length};
 function autoDone(t){
   const d=today(),q=k=>{const x=(S.quiz||{})[k];return !!(x&&x.d===d)};
   switch(t.kind){
+    case 'recap':return !!(S.quiz||{})['recap|'+t.src];
     case 'pyc':return !!(S.pyc||{})[t.key];
     case 'round':return roundDone();
     case 'dsa':return nToday('dsa')>=(t.n||1);
@@ -2031,6 +2130,9 @@ const GUIDE={
 const TKLAB={pyc:'Python topic',round:'Interview round',dsa:'DSA',en:'English',sd:'High-level design',hld:'High-level design',lld:'Low-level design',jv:'Java / full-stack',lp:'Leadership Principle',oa:'Timed OA',mock:'Mock interview',app:'Applications',iv:'Real interview',proj:'Project',quiz:'Test',wtest:'Weekly test',weak:'Revision',manual:'Practice'};
 function taskBtn(day,t){
   const cur=day.i===planP().day,done=taskDone(day,t),k=t.kind;
+  if(k==='recap')return done?`<button class="x" data-recap="${t.src}">Retake</button>`:`<button class="pri" data-recap="${t.src}">Start recap</button>`;
+  const rc=cur&&day.tasks.find(x=>x.kind==='recap');
+  if(rc&&!taskDone(day,rc)&&!done)return `<span class="mut" style="font-size:13px">Locked: do the recap first</span>`;
   const open=lab=>{
     if(k==='pyc')return `<button class="x" data-pyc="${t.key}">${lab}</button>`;
     if(k==='round')return cur?`<button class="x" data-round="1">${lab}</button>`:'';
@@ -2200,6 +2302,7 @@ function greet(k){
   const q=QUOTES[Math.floor(Date.now()/864e5)%QUOTES.length];
   const st=k.streak>0?`Great progress: ${k.streak}-day streak, keep it going.`:S.logs.length?'No streak right now. One problem today starts a new one.':'No streak yet. Log one thing today to start it.';
   return `<div class="card" id="greet" style="margin:0 0 14px;color:var(--ink)">
+    ${occasion()?`<p style="margin:0 0 6px;font-size:22px;color:var(--gold,var(--g))"><b>${esc(occasion())}${S.name?', '+esc(S.name):''}!</b></p><p class="mut" style="margin:0 0 8px">Wishing you a wonderful day. A short study session keeps your streak alive.</p>`:''}
     <h2 style="margin:0 0 4px">${S.name?`Hi ${esc(S.name)}, great to see you!`:'Hi there, great to see you!'}</h2>
     <p style="margin:0">${esc(q)}</p><p class="mut" style="margin:6px 0 0">${st}${S.name?'':' Add your name in <a href="#setup" class="navl">Your setup</a>.'}</p></div>`;
 }
@@ -2859,6 +2962,7 @@ function renderQuiz(el){
     const verdict=pct>=90?'Excellent. You own this.':pct>=70?'Solid. Retry the misses to lock them in.':pct>=50?'Getting there. Review the explanations, then retry.':'Good start. Read the guide once, then try again.';
     inner=`<div class="pat" style="text-align:center"><div class="num" style="font-size:48px;line-height:1.1">${quiz.score}/${quiz.qs.length}</div><b>${pct}%</b>${quiz.prevBest!=null?` <span class="mut">· previous best ${quiz.prevBest}%</span>`:''}<p style="margin:8px 0 0">${verdict}</p><p class="mut" style="margin:4px 0 0">+10 XP</p></div>
     ${quiz.wrong.length?`<h3>Review your misses</h3><ul class="plain">${quiz.wrong.map(w=>`<li style="display:block">${esc(w.q)}<br><b class="got">${esc(w.a)}</b><br><span class="mut">${esc(w.why)}</span></li>`).join('')}</ul>`:''}
+    ${quiz.rkeys?recapCards(quiz.rkeys,quiz.rpy):''}
     <div class="row" style="margin-top:14px">${quiz.wrong.length?'<button class="pri" data-retry="1">Retry my misses</button>':''}<button data-retake="1">Retake (new order)</button><button data-close="1">Done</button></div>`;
   }else{
     const Q=quiz.qs[quiz.i],p=quiz.picked;
@@ -2927,6 +3031,7 @@ document.addEventListener('click',async e=>{
   if(b.dataset.planweek){const L=planLen(),cur=planSel!=null?planSel:planP().day;planSel=Math.max(0,Math.min(L-1,Math.floor(cur/7)*7+7*(+b.dataset.planweek)));if(planSel===planP().day)planSel=null;render();return}
   if(b.dataset.lq!==undefined&&b.dataset.lk){const k=b.dataset.lk,L=LEARN[k];S.lq=S.lq||{};if(L&&!S.lq[k]){const opts=seeded(k,L.m[1]),i=+b.dataset.lq;S.lq[k]={p:i,ok:opts[i]===L.m[1][0]};persist();renderSheet()}return}
   if(b.dataset.lqretry){if(S.lq)delete S.lq[b.dataset.lqretry];persist();renderSheet();return}
+  if(b.dataset.recap){const src=recapSource();if(!src||src.d!==b.dataset.recap)return;startQuiz('recap|'+src.d,'Recap test: '+prettyD(src.d),recapQs(src));quiz.rkeys=src.keys;quiz.rpy=src.py;renderSheet();return}
   if(b.dataset.ptopen){const [d,id]=b.dataset.ptopen.split('|');sheet={t:'ptask',day:+d,id};renderSheet();return}
   if(b.dataset.restday){const P=planP();P.rest=P.rest||{};const t=today();if(P.rest[t])delete P.rest[t];else P.rest[t]=1;persist();return}
   if(b.dataset.planlen){const P=planP();P.len=+b.dataset.planlen;planCache=null;planSel=null;persist();return}
