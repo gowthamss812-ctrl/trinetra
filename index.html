@@ -24,6 +24,7 @@ h2{font-size:22px;margin:0 0 4px}
 .hero{background:var(--g);color:#fff}
 .hero .mut{color:#d9f7e8}
 #greet .mut{color:var(--mut)}
+button.opt.ok,button.opt.ok:hover{background:#1f7a52!important;border-color:#1f7a52!important;color:#fff!important}button.opt.bad,button.opt.bad:hover{background:#a8324a!important;border-color:#a8324a!important;color:#fff!important}
 button[aria-pressed="true"]{border-color:var(--gold,var(--g));background:color-mix(in srgb,var(--gold,var(--g)) 20%,transparent);font-weight:600}
 .top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
 .save{font-size:13px;color:#d9f7e8}
@@ -522,8 +523,8 @@ const pycNext=()=>{const d=pycDone(),at=S.pyAt&&PYC_ALL.find(u=>u.key===S.pyAt);
 const seeded=(seed,arr)=>{let s=0;for(const ch of seed)s=(s*31+ch.charCodeAt(0))>>>0;const a=arr.slice();for(let i=a.length-1;i>0;i--){s=(s*1103515245+12345)>>>0;const j=s%(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
 function roundQs(){
   const reach=Math.max(0,PYC.findIndex(s=>s.subs.some((u,ui)=>!pycDone()[s.id+'.'+ui])));
-  const pool=PYC_ALL.filter(u=>u.si<=reach).map(u=>({q:u.k==='out'?'What does this print?':u.q,o:u.o,why:u.w,code:u.k==='out'?u.c:''})).concat(PY_IVQ.map(([q,o,why])=>({q,o,why,code:''})));
-  return seeded(today(),pool).slice(0,5).map(x=>({q:x.q,opts:shuffle(x.o),a:x.o[0],why:x.why,code:x.code}));
+  const pool=PYC_ALL.filter(u=>u.si<=reach).map(u=>({q:u.k==='out'?'What does this print?':u.q,o:u.o,why:u.w,code:u.k==='out'?u.c:''})).concat(PY_IVQ.map(([q,o,why])=>({q,o,why,code:'',iv:true})));
+  return seeded(today(),pool).slice(0,5).map(x=>({q:x.q,opts:shuffle(x.o),a:x.o[0],why:x.why,code:x.code,iv:x.iv}));
 }
 const roundDone=()=>S.logs.some(l=>l.t==='round'&&l.d===today());
 function pyMain(k){
@@ -701,7 +702,7 @@ function startName(){
 }
 let renderLater=false;
 const typingEl=()=>{const a=document.activeElement;return a&&a.closest&&a.closest('#root')&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)?a:null};
-function render(){if(typingEl()){renderLater=true;return}renderLater=false;keepTyping(paint)}
+function render(){if(typingEl()){renderLater=true;return}renderLater=false;keepTyping(paint);setTimeout(maybeGate,0)}
 document.addEventListener('focusout',()=>setTimeout(()=>{if(renderLater&&!typingEl())render()},0));
 const doneTyping=()=>{const a=typingEl();if(a)a.blur()};
 function trackStep(){
@@ -745,7 +746,8 @@ function paint(){
     ${!isOwner&&dbObj&&!(S.board&&S.board.hide)?'<p class="mut" style="margin:8px 0 0">The person who runs this site can see your study progress and may send you notes.</p>':''}
   </div></section>
   <section class="band" id="prep"><div class="grid">
-${PYT?`<div class="stack">${planCard()}${pyMain(k)}${pyDsaCard(tile)}${secCard()}</div>`:`    <div class="stack">
+${PYT?`<div class="stack">${todayCard(k)}${planCard()}${pyMain(k)}${pyDsaCard(tile)}${secCard()}</div>`:`    <div class="stack">
+      ${todayCard(k)}
       ${planCard()}
       <div class="card">
         <h2>Log today</h2><p class="mut">Tap any topic to open its prep room: problems, use cases, edge cases and a live AI interviewer. Everything you log counts toward your streak.</p>
@@ -1945,7 +1947,7 @@ function recapQs(src){
   if(src.py){
     const us=src.keys.map(k=>PYC_ALL.find(u=>u.key===k)).filter(Boolean).slice(0,12);
     qs=us.map(u=>({q:u.k==='out'?'What does this print?':u.q,opts:shuffle(u.o),a:u.o[0],why:u.w,code:u.k==='out'?u.c:''}));
-    const extra=seeded(src.d,PY_IVQ).slice(0,Math.max(2,10-qs.length)).map(([q,o,why])=>({q,opts:shuffle(o),a:o[0],why,code:''}));
+    const extra=seeded(src.d,PY_IVQ).slice(0,Math.max(2,10-qs.length)).map(([q,o,why])=>({q,opts:shuffle(o),a:o[0],why,code:'',iv:true}));
     qs=qs.concat(extra);
   }else{
     qs=src.keys.map(k=>LEARN[k]).filter(Boolean).map(L=>({q:L.m[0],opts:shuffle(L.m[1]),a:L.m[1][0],why:L.m[2],code:''}));
@@ -1967,6 +1969,75 @@ function recapCards(keys,py){
       <p style="margin:8px 0 0"><span class="got">Example:</span> ${esc(L.s)}</p>
       <p style="margin:8px 0 0"><span class="got">Cheat code:</span> <b>${esc(L.m[2])}</b></p></div>`}).join('');
 }
+
+
+// ===== Opening order: updates and notes first (must acknowledge), then the required recap test =====
+const WHATSNEW={v:'2026-12-24',items:['A day-by-day plan with one required task each day. Tap any day in the week strip to see it.','A short recap test every morning on what you finished last time. It unlocks the rest of the day.','Lessons inside every task: explanation, example, quick check and interview questions with answers.','Missed a day? Your plan moves forward on its own, and the finish date updates. You can also mark a rest day.','Your study time is tracked against 1 hour on weekdays and 3 hours on each weekend day.','A new look, and Sign out at the top of every page.']};
+let recapAutoShown=false;
+function pendingUpdates(){
+  const seen=new Set(S.msgSeen||[]),notes=(inbox||[]).filter(m=>m&&m.id&&!seen.has(m.id));
+  const used=S.logs.length>0||Object.keys(S.pyc||{}).length>0;
+  return {notes,occ:occasion()&&S.occSeen!==today()?occasion():'',wn:used&&S.wnSeen!==WHATSNEW.v?WHATSNEW:null};
+}
+const hasUpdates=u=>u.notes.length||u.occ||u.wn;
+function maybeGate(){
+  if(mode==='connecting'||!S.name||!S.track||sheet||window.TRINETRA_VIEW==='team')return;
+  if(typingEl())return;
+  const u=pendingUpdates();
+  if(hasUpdates(u)){sheet={t:'gate'};renderSheet();return}
+  if(!recapAutoShown){const rc=recapTask();if(rc&&!autoDone(rc)){recapAutoShown=true;const src=recapSource();if(src){startQuiz('recap|'+src.d,'Recap test: '+prettyD(src.d),recapQs(src));quiz.rkeys=src.keys;quiz.rpy=src.py;renderSheet()}}}
+}
+function renderGate(el){
+  const u=pendingUpdates();if(!hasUpdates(u)){sheet=null;el.hidden=true;el.innerHTML='';return}
+  el.innerHTML=`<div class="panel" role="alertdialog" aria-modal="true" aria-labelledby="gateh">
+    <div class="top"><div><p class="mut" style="margin:0">Please read before you start</p><h2 id="gateh">${u.occ?esc(u.occ)+(S.name?', '+esc(S.name):'')+'!':u.notes.length?'You have '+(u.notes.length===1?'a new note':u.notes.length+' new notes'):'What\'s new in Trinetra'}</h2></div></div>
+    ${u.occ?`<div class="pat" style="margin-top:12px"><p style="margin:0;font-size:20px;color:var(--gold,var(--g))"><b>${esc(u.occ)}${S.name?', '+esc(S.name):''}!</b></p><p style="margin:6px 0 0">Wishing you a wonderful day. A short study session today keeps your streak alive.</p></div>`:''}
+    ${u.notes.map(m=>`<div class="pat" style="margin-top:12px;border-left:4px solid var(--gold,var(--g))"><p class="mut" style="margin:0">${esc(m.type||'Note')} from the person who runs this site · ${esc(String(m.at||'').slice(0,10))}</p><p style="margin:6px 0 0;white-space:pre-wrap">${esc(m.text||'')}</p></div>`).join('')}
+    ${u.wn?`<h3 style="margin:16px 0 6px">What's new in Trinetra</h3><ul style="margin:0;padding-left:20px">${u.wn.items.map(x=>`<li style="margin:6px 0">${esc(x)}</li>`).join('')}</ul>`:''}
+    ${recapTask()&&!autoDone(recapTask())?'<p class="mut" style="margin:14px 0 0">Next: your recap test opens right after this.</p>':''}
+    <button class="pri" data-gateack="1" style="width:100%;margin-top:16px">Got it, continue</button></div>`;
+  el.hidden=false;
+  const btn=el.querySelector('[data-gateack]');if(btn&&btn.focus)btn.focus();
+}
+
+// ===== Today scorecard and encouragement =====
+const MOTIVE=['Companies are hiring people with exactly these skills right now. Every session moves you closer to that offer.','Everyone starts in the same place. What decides the result is showing up again tomorrow.','Finishing this plan puts you ahead of most of the queue. Most people never finish.','Consistency beats talent. One hour today is worth more than five hours someday.','Interviewers can tell who practised. Today\'s hour is what they will notice.','You are not behind. You are exactly one session away from being better than yesterday.','The people who get the offers are not smarter. They kept going when it got boring.','Every topic you finish is one less question that can surprise you in an interview.'];
+const FAILQ=['Failure is the first step to success. Every expert got this wrong once.','A miss now is a question you will nail in the interview. That is the point of practice.','Hard work beats a bad first try. Read the explanation, then keep going.','Every fail teaches the pattern. Nobody remembers your practice mistakes.','You learn more from one miss than from ten easy wins. Keep pushing.','Getting it wrong here is free. Getting it right in the interview is what counts.'];
+const WINQ=['Nailed it.','Exactly right.','That is interview-ready.','Clean answer.','Spot on.'];
+const pickQ=(list,seed)=>list[Math.abs([...String(seed)].reduce((a,c)=>a*31+c.charCodeAt(0)|0,7))%list.length];
+function todayStats(){
+  const P=planP(),L=planLen(),days=planDays(),cur=days[Math.min(P.day,days.length-1)];
+  const mins=Math.floor(((S.time||{})[today()]||{t:0}).t/60),tg=targetMin(today());
+  const tasks=cur?cur.tasks:[],done=tasks.filter(t=>taskDone(cur,t)).length;
+  const course=S.track==='python'?Math.round(Object.keys(S.pyc||{}).length/PYC_ALL.length*100):calc().ready;
+  const wk=weekMins(),st0=S.timeStart||today(),rd=P.rest||{},past=wk.filter(x=>x[0]>=st0&&!rd[x[0]]&&(x[0]<today()||x[1]>=x[2]));
+  return {P,L,cur,mins,tg,met:mins>=tg,tasks:tasks.length,done,mand:cur?mandDone(cur):true,pct:Math.round(P.day/L*100),left:L-P.day,finish:planDate(L-1),course,hit:past.filter(x=>x[1]>=x[2]).length,of:past.length,rest:!!rd[today()]};
+}
+function nextTaskBtn(st){
+  const day=st.cur;if(!day)return '';const t=day.tasks.find(x=>!taskDone(day,x));if(!t)return '';
+  const b=taskBtn(day,t);return b?`<div class="row" style="margin-top:12px;align-items:center"><span class="mut">Next up: <b style="color:var(--ink)">${esc(t.text.length>70?t.text.slice(0,70)+'…':t.text)}</b></span><span style="margin-left:auto;display:flex;gap:6px">${b}</span></div>`:'';
+}
+function todayCard(k){
+  if(!S.track)return '';const s=todayStats();
+  const tile=(big,small,ok)=>`<div class="stat" style="padding:12px"><div style="font-size:22px;font-weight:700;${ok===true?'color:var(--ok,var(--g))':ok===false?'color:var(--hot)':''}">${big}</div><span>${small}</span></div>`;
+  const line=s.met?`${s.mins} minutes today. Target hit. You are ahead of most candidates today.`:s.rest?'Rest day. Recharge, and come back strong tomorrow.':s.mins>0?`${s.tg-s.mins} more minutes to hit today's target. You have got this.`:'Start with 10 minutes. Momentum does the rest.';
+  return `<div class="card" id="today"><h2>Today</h2>
+   <div class="wk" style="margin-top:6px"><span>Study time</span><b><span id="tmToday">${s.mins}</span> / ${s.tg} min ${s.met?'<span style="color:var(--ok,var(--g))">✓ target hit</span>':''}</b></div>
+   <div class="bar"><i id="tmBar" style="width:${Math.min(100,s.mins/s.tg*100)}%"></i></div>
+   <p style="margin:8px 0 0">${esc(line)}</p>
+   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:12px">
+     ${tile(`${s.done}/${s.tasks}`,`today's tasks${s.mand?' · required ✓':' · required to do'}`,s.mand)}
+     ${tile(`${s.pct}%`,`of the plan · day ${Math.min(s.P.day+1,s.L)} of ${s.L}`)}
+     ${tile(`${s.left}`,`days left · finish ${esc(prettyD(s.finish))}`)}
+     ${tile(`${s.course}%`,S.track==='python'?'of the Python course':'Amazon ready')}
+     ${tile(s.of?`${s.hit}/${s.of}`:'–','days on target this week',s.of?s.hit===s.of:undefined)}
+     ${tile(`${k.streak}`,`day streak · ${k.xp} XP`)}
+   </div>
+   ${nextTaskBtn(s)}
+   <p class="mut" style="margin:12px 0 0;font-style:italic">${esc(pickQ(MOTIVE,today()))}</p></div>`;
+}
+let toastT=null;
+function toast(msg){let el=document.getElementById('toast');if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','status');el.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;max-width:90vw;padding:12px 18px;border-radius:12px;background:var(--g);color:#fff;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.4)';document.body.appendChild(el)}el.textContent=msg;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{el.hidden=true},6000)}
 
 // ===== 6-month day-by-day plan, study time, section results =====
 const PLAN_LEN=182;
@@ -2179,8 +2250,8 @@ function renderPtask(el){
 function weekQs(keys){
   const us=keys.map(k=>PYC_ALL.find(u=>u.key===k)).filter(Boolean);
   const pool=us.map(u=>({q:u.k==='out'?'What does this print?':u.q,o:u.o,why:u.w,code:u.k==='out'?u.c:''}))
-    .concat(seeded(keys.join(','),PY_IVQ).slice(0,4).map(([q,o,why])=>({q,o,why,code:''})));
-  return shuffle(pool).map(x=>({q:x.q,opts:shuffle(x.o),a:x.o[0],why:x.why,code:x.code}));
+    .concat(seeded(keys.join(','),PY_IVQ).slice(0,4).map(([q,o,why])=>({q,o,why,code:'',iv:true})));
+  return shuffle(pool).map(x=>({q:x.q,opts:shuffle(x.o),a:x.o[0],why:x.why,code:x.code,iv:x.iv}));
 }
 let planSel=null;
 function planCard(){
@@ -2203,8 +2274,7 @@ function planCard(){
     ${carried?`<p class="msg" style="margin:8px 0 0">Day ${curDay.i+1} was planned for ${esc(prettyD(curDay.d))}. It carried over to today, and the rest of your plan moved forward ${behind>0?behind+' day'+(behind===1?'':'s'):''} so nothing is skipped.</p>`:''}
     ${rest?`<p class="msg" style="margin:8px 0 0">Rest day today. Your plan picks up tomorrow, and the finish date moves by one day.</p>`:''}
     ${fin?'':`<p style="margin:6px 0 0"><b>${L-P.day} days to go</b> <span class="mut">· finish ${esc(prettyD(planDate(L-1)))}${behind?' (first planned '+esc(prettyD(shift(P.start,L-1)))+')':''}</span></p>`}
-    <div class="wk" style="margin-top:10px"><span>Study time today</span><b><span id="tmToday">${mins}</span> / ${tg} min</b></div><div class="bar"><i id="tmBar" style="width:${Math.min(100,mins/tg*100)}%"></i></div>
-    <p class="mut" style="margin:6px 0 0">Target: at least 1 hour on weekdays, 3 hours on Saturday and 3 hours on Sunday (revision day). Time counts while this page is open and you are active.</p>
+    <p class="mut" style="margin:8px 0 0">Target: 1 hour on weekdays, 3 hours on Saturday and 3 hours on Sunday (revision day).</p>
     ${fin?'':`<ul class="plain" style="margin-top:10px">${list}</ul>
     <div class="row" style="margin-top:10px"><button class="pri" data-plannext="1" ${ok?'':'disabled aria-disabled="true"'}>Go to day ${curDay.i+2}</button><span class="mut">${ok?'Required task done. You can move on.':'Finish the required task to unlock the next day.'}</span>${ok?'':`<button class="x" data-restday="1" aria-pressed="${rest}" style="margin-left:auto">${rest?'Undo rest day':'Rest day today'}</button>`}</div>
     <p class="mut" style="margin:6px 0 0">Missed a day? Nothing is lost: unfinished tasks wait for you and the whole plan shifts forward automatically.</p>`}
@@ -2262,7 +2332,8 @@ function todayDid(){
 function planSummary(){
   if(!S.track)return null;
   const P=planP(),days=planDays(),day=days[Math.min(P.day,days.length-1)],m=day&&day.tasks.find(t=>t.mand);
-  return {day:P.day+1,tot:planLen(),behind:finishShift(),rest:!!(P.rest||{})[today()],finish:planDate(planLen()-1),mand:m?m.text:'',mandDone:day?mandDone(day):true,start:P.start};
+  const st=todayStats();
+  return {tasksDone:st.done,tasks:st.tasks,pct:st.pct,left:st.left,course:st.course,hit:st.hit,of:st.of,day:P.day+1,tot:planLen(),behind:finishShift(),rest:!!(P.rest||{})[today()],finish:planDate(planLen()-1),mand:m?m.text:'',mandDone:day?mandDone(day):true,start:P.start};
 }
 // Active study time: counted every 15 seconds while the page is visible and used.
 let lastAct=Date.now(),tmDirty=0;
@@ -2285,6 +2356,7 @@ setInterval(()=>{
   const ks=Object.keys(S.time).sort();if(ks.length>200)ks.slice(0,ks.length-200).forEach(x=>delete S.time[x]);
   if(tmDirty%4===0){try{localStorage.setItem('trinetraPub',JSON.stringify(S))}catch(e){}}
   const el=document.getElementById('tmToday');if(el)el.textContent=Math.floor(r.t/60);
+  if(r.t>=targetMin(d)*60&&r.t-15<targetMin(d)*60)toast(`${targetMin(d)} minutes done today! Target hit. That is how offers are earned.`);
   const bar=document.getElementById('tmBar');if(bar)bar.style.width=Math.min(100,r.t/60/targetMin(d)*100)+'%';
   if(tmDirty>=8){tmDirty=0;quietSave()}
 },15000);
@@ -2339,7 +2411,8 @@ function persist(){
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(tmDirty){tmDirty=0;dirty=true;S.updated=Date.now()}flush()}});
 window.addEventListener&&window.addEventListener('pagehide',()=>{flush()});
 function closeSheet(){
-  sheet=null;chat=[];convo=[];busy=false;quiz=null;renderSheet();
+  if(sheet&&sheet.t==='gate')return;
+  sheet=null;chat=[];convo=[];busy=false;quiz=null;renderSheet();setTimeout(maybeGate,0);
 }
 
 const WHO=()=>`The candidate is ${S.name||'a software engineer'}, preparing for big-tech interviews (Amazon, Google, Meta). Use ${S.code||'Java'} for any code. Plain text only, no markdown headings.`;
@@ -2376,6 +2449,7 @@ function renderSheet(){
   if(sheet.t==='lang'){renderLangSheet(el);return}
   if(sheet.t==='pyc'){renderPycSheet(el);return}
   if(sheet.t==='ptask'){renderPtask(el);return}
+  if(sheet.t==='gate'){renderGate(el);return}
   if(sheet.t==='pyai'){renderPyChat(el);return}
   if(sheet.t==='quiz'){renderQuiz(el);return}
   if(sheet.t==='tf'){renderTf(el);return}
@@ -2863,8 +2937,9 @@ function boardBand(){
     const plLine=pl?`Plan day ${pl.day} of ${pl.tot} · ${pl.behind>0?`<b style="color:var(--hot)">finish moved ${pl.behind} day${pl.behind===1?'':'s'} later</b>`:pl.behind<0?`${-pl.behind} day${pl.behind===-1?'':'s'} ahead`:'on schedule'}${pl.finish?` · finishes ${esc(prettyD(pl.finish))}`:''}${pl.rest&&!stale?' · <b>rest day today</b>':''}`:'No plan started yet';
     return `<li style="display:block;padding:14px 0"><div class="row" style="justify-content:space-between"><b>${i+1}. ${esc(nm2)}</b><span>${esc(tr)} · ${b.xp} XP · ${b.streak}-day streak</span></div>
     <p style="margin:6px 0 0">${plLine}${pl&&pl.mand?` · today's required task: ${pl.mandDone&&!stale?'<span style="color:var(--ok,var(--g))">✓ done</span>':'<span style="color:var(--hot)">not done</span>'} <span class="mut">(${esc(pl.mand)})</span>`:''}</p>
-    <div class="wk" style="margin-top:6px"><span>Study time today</span><b style="color:${tmin>=tgt?'var(--ok,var(--g))':'inherit'}">${tmin} / ${tgt} min</b></div><div class="bar"><i style="width:${Math.min(100,tmin/tgt*100)}%"></i></div>
+    <div class="wk" style="margin-top:6px"><span>Study time today</span><b style="color:${tmin>=tgt?'var(--ok,var(--g))':'inherit'}">${tmin} / ${tgt} min${tmin>=tgt?' ✓ target hit':''}</b></div><div class="bar"><i style="width:${Math.min(100,tmin/tgt*100)}%"></i></div>
     <p class="mut" style="margin:6px 0 0">Last 7 days: ${Math.round(wsum/6)/10} h of ${Math.round(wtg/6)/10} h target <span style="margin-left:8px;vertical-align:bottom">${bars}</span></p>
+    ${pl&&pl.tasks!=null?`<p style="margin:6px 0 0">Today's tasks <b>${stale?0:pl.tasksDone}/${pl.tasks}</b> · plan <b>${pl.pct}%</b> done, ${pl.left} days left · course <b>${pl.course}%</b> · on target <b>${pl.hit}/${pl.of}</b> days this week</p>`:''}
     <p style="margin:6px 0 0"><b>Done today:</b> ${did.length?did.map(esc).join(' · '):'<span class="mut">nothing yet</span>'}</p>
     ${flags.length?`<p style="margin:6px 0 0;color:var(--hot)"><b>Needs attention:</b> ${flags.map(x=>esc(x[0])+' ('+esc(x[5].toLowerCase())+(x[3]!=null?', '+x[3]+'%':'')+')').join(' · ')}</p>`:''}
     ${(b.secs||[]).length?`<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">${b.track==='python'?'Section results':'DSA pattern results'}</summary><ul class="plain">${b.secs.map(x=>`<li><span>${esc(x[0])}</span><span class="mut">${x[1]}/${x[2]}${x[3]!=null?' · '+x[3]+'%':''} · ${x[4]} min · ${esc(x[5])}</span></li>`).join('')}</ul></details>`:''}
@@ -2959,7 +3034,8 @@ function renderQuiz(el){
   else if(quiz.error)inner=`<p class="msg">${esc(quiz.error)}</p>`;
   else if(quiz.i>=quiz.qs.length){
     const pct=Math.round(quiz.score/quiz.qs.length*100);
-    const verdict=pct>=90?'Excellent. You own this.':pct>=70?'Solid. Retry the misses to lock them in.':pct>=50?'Getting there. Review the explanations, then retry.':'Good start. Read the guide once, then try again.';
+    const ivn=quiz.qs.filter(q=>q.iv).length,ivr=ivn-quiz.wrong.filter(q=>q.iv).length;
+    const verdict=(pct>=90?'Excellent. You own this. Keep this pace and you will stand out in the queue.':pct>=70?'Solid work. Retry the misses to lock them in.':pct>=50?'Getting there. Hard work beats talent: review the misses, then retry.':'Failure is the first step to success. Read the explanations once, then try again. You will get there.')+(ivn?` You answered ${ivr} of ${ivn} real interview questions correctly.`:'');
     inner=`<div class="pat" style="text-align:center"><div class="num" style="font-size:48px;line-height:1.1">${quiz.score}/${quiz.qs.length}</div><b>${pct}%</b>${quiz.prevBest!=null?` <span class="mut">· previous best ${quiz.prevBest}%</span>`:''}<p style="margin:8px 0 0">${verdict}</p><p class="mut" style="margin:4px 0 0">+10 XP</p></div>
     ${quiz.wrong.length?`<h3>Review your misses</h3><ul class="plain">${quiz.wrong.map(w=>`<li style="display:block">${esc(w.q)}<br><b class="got">${esc(w.a)}</b><br><span class="mut">${esc(w.why)}</span></li>`).join('')}</ul>`:''}
     ${quiz.rkeys?recapCards(quiz.rkeys,quiz.rpy):''}
@@ -2970,14 +3046,14 @@ function renderQuiz(el){
     <div class="bar"><i style="width:${quiz.i/quiz.qs.length*100}%"></i></div>
     ${Q.code?`<div class="pat" style="font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-x:auto;white-space:pre;padding:12px;margin-top:12px">${esc(Q.code)}</div>`:''}<p style="font-size:19px;line-height:1.4;margin:14px 0">${esc(Q.q)}</p>
     ${Q.opts.map((o,i)=>{const cls=p==null?'':o===Q.a?' ok':i===p?' bad':'';return `<button class="opt${cls}" data-opt="${i}" ${p!=null?'aria-disabled="true"':''}>${esc(o)}${p!=null&&o===Q.a?'  ✓':p===i&&o!==Q.a?'  ✗':''}</button>`}).join('')}
-    ${p!=null?`<div class="pat" aria-live="polite"><b>${Q.opts[p]===Q.a?'Correct.':'Not quite. Answer: '+esc(Q.a)}</b><br>${esc(Q.why)}</div><button class="pri" data-next="1" style="width:100%;margin-top:12px">${quiz.i+1<quiz.qs.length?'Next question':'See my score'}</button>`:''}`;
+    ${p!=null?`<div class="pat" aria-live="polite">${Q.opts[p]===Q.a&&Q.iv?`<p style="margin:0 0 6px;color:var(--gold,var(--g))"><b>★ This is a real interview question, and you nailed it. Awesome.</b></p>`:''}<b>${Q.opts[p]===Q.a?esc(pickQ(WINQ,Q.q)):'Not quite. Answer: '+esc(Q.a)}</b><br>${esc(Q.why)}${Q.opts[p]!==Q.a?`<p class="mut" style="margin:8px 0 0;font-style:italic">${esc(pickQ(FAILQ,Q.q+quiz.i))}</p>`:''}</div><button class="pri" data-next="1" style="width:100%;margin-top:12px">${quiz.i+1<quiz.qs.length?'Next question':'See my score'}</button>`:''}`;
   }
   el.innerHTML=`<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(quiz.title)}"><div class="top"><div><p class="mut" style="margin:0">Test</p><h2>${esc(quiz.title)}</h2></div><button data-close="1">Close</button></div>${inner}</div>`;
   el.hidden=false;
 }
 
 let sampleFn=null;
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet)closeSheet()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet&&sheet.t!=='gate')closeSheet()});
 document.addEventListener('click',async e=>{
   if(e.target.id==='sheet'){closeSheet();return}
   const b=e.target.closest('button');if(!b)return;
@@ -3013,15 +3089,16 @@ document.addEventListener('click',async e=>{
   if(b.dataset.restore!==undefined){doRestore(+b.dataset.restore);return}
   if(b.dataset.opt!==undefined&&quiz&&quiz.qs&&quiz.picked==null){const Q=quiz.qs[quiz.i],i=+b.dataset.opt;quiz.picked=i;if(Q.opts[i]===Q.a)quiz.score++;else quiz.wrong.push(Q);renderSheet();return}
   if(b.dataset.next&&quiz){quiz.i++;quiz.picked=null;if(quiz.i>=quiz.qs.length)finishQuiz();renderSheet();const el=document.querySelector('.panel');if(el)el.scrollTop=0;return}
-  if(b.dataset.retry&&quiz){startQuiz(quiz.key,quiz.title.replace(' (misses)','')+' (misses)',shuffle(quiz.wrong.map(q=>({...q,opts:shuffle(q.opts)}))));return}
-  if(b.dataset.retake&&quiz){startQuiz(quiz.key,quiz.title.replace(' (misses)',''),shuffle(quiz.qs.map(q=>({...q,opts:shuffle(q.opts)}))));return}
+  if(b.dataset.retry&&quiz){const rk=quiz.rkeys,rp=quiz.rpy;startQuiz(quiz.key,quiz.title.replace(' (misses)','')+' (misses)',shuffle(quiz.wrong.map(q=>({...q,opts:shuffle(q.opts)}))));quiz.rkeys=rk;quiz.rpy=rp;return}
+  if(b.dataset.retake&&quiz){const rk=quiz.rkeys,rp=quiz.rpy;startQuiz(quiz.key,quiz.title.replace(' (misses)',''),shuffle(quiz.qs.map(q=>({...q,opts:shuffle(q.opts)}))));quiz.rkeys=rk;quiz.rpy=rp;return}
   if(b.dataset.qz){const l=b.dataset.qz,g=b.dataset.g;startQuiz(l+'|'+g,`${l==='java'?'Java':(LANG[l]||{name:l}).name}: ${g}${g==='Mixed'?' test':''}`,bankQs(l,g));return}
   if(b.dataset.pt){startQuiz('pattern','Pattern recognition test',patternQs());return}
   if(b.dataset.tq){const t=b.dataset.tq,n=b.dataset.topic;startQuiz(t+'|'+n,`${n}: quick quiz`,t==='dsa'?dsaQuick(n):sdQuick(n));return}
   if(b.dataset.aiq){aiQuiz(b.dataset.aiq,b.dataset.aiq==='lang'?b.dataset.l:b.dataset.topic);return}
-  if(b.dataset.track){S.track=b.dataset.track;lsSet('trinetraTrack',S.track);if(S.track==='python')S.code='Python';planP();persist();window.scrollTo&&window.scrollTo(0,0);return}
+  if(b.dataset.track){S.wnSeen=WHATSNEW.v;S.track=b.dataset.track;lsSet('trinetraTrack',S.track);if(S.track==='python')S.code='Python';planP();persist();window.scrollTo&&window.scrollTo(0,0);return}
   if(b.dataset.rename){S.name='';lsSet('trinetraName','');persist();return}
   if(b.dataset.msgsend){sendNote(b.dataset.msgsend);return}
+  if(b.dataset.gateack){const u=pendingUpdates();S.msgSeen=(S.msgSeen||[]).concat(u.notes.map(m=>m.id)).slice(-100);if(u.occ)S.occSeen=today();if(u.wn)S.wnSeen=WHATSNEW.v;sheet=null;renderSheet();persist();setTimeout(maybeGate,50);return}
   if(b.dataset.msgseen){S.msgSeen=(S.msgSeen||[]).concat([b.dataset.msgseen]).slice(-100);persist();return}
   if(b.dataset.ptask){const P=planP(),day=planDays()[P.day],t=day&&day.tasks.find(x=>x.id===b.dataset.ptask);if(!t)return;P.done[day.i]=P.done[day.i]||{};
     if(P.done[day.i][t.id]){delete P.done[day.i][t.id];if(t.logged){for(let j=S.logs.length-1;j>=0;j--)if(S.logs[j].plan===day.i+'.'+t.id)S.logs.splice(j,1)}}
