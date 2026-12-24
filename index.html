@@ -793,11 +793,1090 @@ ${PYT?`<div class="stack">${planCard()}${pyMain(k)}${pyDsaCard(tile)}${secCard()
   if(sampleFn)document.getElementById('coachBtn').hidden=false;
 }
 
+// In-page lessons. x: explanation, c: Java example, s: where it fits in a project, q: [question, answer], m: [check question, [right, wrong, wrong], why]
+const LEARN={
+'Collections internals: HashMap, ConcurrentHashMap, TreeMap':{
+ x:'HashMap stores entries in an array of buckets. It hashes the key, picks a bucket, and keeps colliding keys in a linked list that turns into a red-black tree once a bucket holds more than 8 entries. When the map is 75% full it doubles the array and rehashes. ConcurrentHashMap lets many threads read and write safely: reads take no lock, and writes lock only the bucket they touch (CAS plus synchronized on the first node). TreeMap keeps keys sorted in a red-black tree, so get and put cost O(log n), and you get floorKey, ceilingKey and range views for free.',
+ c:`Map<String, Integer> stock = new HashMap<>();
+stock.put("SKU-1", 10);
+stock.merge("SKU-1", -1, Integer::sum);      // 9
+
+ConcurrentHashMap<String, LongAdder> hits = new ConcurrentHashMap<>();
+hits.computeIfAbsent("/orders", k -> new LongAdder()).increment();
+
+TreeMap<Integer, String> tiers = new TreeMap<>(Map.of(0, "Bronze", 500, "Silver", 2000, "Gold"));
+System.out.println(tiers.floorEntry(750).getValue());   // Silver`,
+ s:'In an order service, a ConcurrentHashMap<String, LongAdder> counts requests per endpoint from many threads, and a TreeMap maps order totals to discount tiers with floorEntry.',
+ q:[['What happens when two keys have the same hashCode?','They land in the same bucket. HashMap compares them with equals(); if they differ, both are stored in that bucket\'s list (or tree after 8 entries). Lookup stays correct but slows down, so a good hashCode matters.'],
+    ['Why is HashMap not thread-safe, and why not use Collections.synchronizedMap?','Two threads resizing or inserting at once can lose updates. synchronizedMap puts one lock on the whole map, so every call waits. ConcurrentHashMap locks per bucket and reads without locking, so it scales.'],
+    ['Why must a HashMap key be immutable?','If a field used in hashCode changes after insertion, the key now hashes to a different bucket and get() can never find it again.']],
+ m:['Which structure gives you the largest key that is less than or equal to 750?',['TreeMap.floorKey(750)','HashMap.get(750)','ConcurrentHashMap.get(750)'],'Only a sorted map knows key order; floorKey returns the greatest key <= the argument.']},
+'Java 17/21: records, sealed classes, switch patterns, streams':{
+ x:'Records are compact immutable data classes: the compiler writes the constructor, getters, equals, hashCode and toString. Sealed interfaces list exactly which classes may implement them, so the compiler knows every case. Java 21 pattern matching for switch can then check every subtype with no default branch. Streams process collections as a pipeline: filter, map, then collect.',
+ c:`sealed interface Payment permits Card, Upi {}
+record Card(String last4, long amountCents) implements Payment {}
+record Upi(String vpa, long amountCents) implements Payment {}
+
+static String describe(Payment p) {
+  return switch (p) {
+    case Card c -> "Card ending " + c.last4();
+    case Upi u  -> "UPI " + u.vpa();
+  };
+}
+
+long total = payments.stream().mapToLong(p -> switch (p) {
+  case Card c -> c.amountCents();
+  case Upi u  -> u.amountCents();
+}).sum();`,
+ s:'Payment methods in a checkout service as a sealed interface: adding a new method breaks the build in every switch that forgets it, instead of failing in production.',
+ q:[['Record vs Lombok @Data?','A record is immutable and part of the language, with no extra library. @Data makes mutable fields with setters. Use records for DTOs and value objects.'],
+    ['What does sealed buy you?','A closed set of subtypes. The compiler can check that a switch covers every case, and other teams cannot add unexpected implementations.'],
+    ['Are streams always faster than loops?','No. They are about clarity. For small lists a loop can be faster; parallelStream helps only for large CPU-heavy work.']],
+ m:['What does a record give you automatically?',['Constructor, accessors, equals, hashCode and toString','Setters for every field','A no-argument constructor and mutable fields'],'Record fields are final; you get accessors like amountCents(), not setters.']},
+'Generics, equals/hashCode, immutability':{
+ x:'Generics let a class work with any type while the compiler checks it, for example List<Order>. Wildcards set the direction: ? extends T for reading (producer) and ? super T for writing (consumer), remembered as PECS. If two objects are equal, they must return the same hashCode, or hash-based collections break. An immutable class has final fields, no setters, and copies any mutable input, which makes it safe to share between threads.',
+ c:`final class Money {
+  private final long cents; private final String currency;
+  Money(long cents, String currency) { this.cents = cents; this.currency = currency; }
+  @Override public boolean equals(Object o) {
+    return o instanceof Money m && m.cents == cents && m.currency.equals(currency);
+  }
+  @Override public int hashCode() { return Objects.hash(cents, currency); }
+}
+
+static double sum(List<? extends Number> xs) {   // read from a producer
+  return xs.stream().mapToDouble(Number::doubleValue).sum();
+}`,
+ s:'A Money value object used in cart totals, safe as a map key and safe to pass between threads.',
+ q:[['What breaks if you override equals but not hashCode?','Two equal objects can land in different HashMap buckets, so contains() and get() fail and a HashSet can hold duplicates.'],
+    ['Explain PECS.','Producer extends, consumer super. Use List<? extends T> when you only read Ts, and List<? super T> when you only add Ts.'],
+    ['What is type erasure?','Generic types are removed at runtime; List<String> and List<Integer> are both just List. So you cannot do new T() or check instanceof List<String>.']],
+ m:['Which method signature can accept both List<Integer> and List<Double> to sum them?',['double sum(List<? extends Number> xs)','double sum(List<Number> xs)','double sum(List<? super Number> xs)'],'List<Integer> is not a List<Number>, but it is a List<? extends Number>.']},
+'JVM memory, garbage collectors, heap vs stack':{
+ x:'Each thread has a stack holding method frames and local primitives and references. Objects live on the shared heap. Class metadata lives in Metaspace, outside the heap. The heap is split into a young generation, where most objects die quickly, and an old generation. G1 is the default collector: it splits the heap into regions and aims for a pause-time target. ZGC keeps pauses in the low milliseconds even on very large heaps.',
+ c:`// Run with: java -Xms2g -Xmx2g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Xlog:gc -jar orders.jar
+// Common leak: a static cache that only grows
+static final Map<String, byte[]> CACHE = new HashMap<>();   // never evicts -> OutOfMemoryError
+
+// Fix: a bounded cache, for example Caffeine
+Cache<String, byte[]> cache = Caffeine.newBuilder().maximumSize(10_000).build();`,
+ s:'An order service whose heap keeps climbing until it crashes. A heap dump shows a static map that never evicts, and replacing it with a bounded Caffeine cache fixes it.',
+ q:[['StackOverflowError vs OutOfMemoryError?','StackOverflowError means one thread\'s stack ran out, usually from deep or infinite recursion. OutOfMemoryError means the heap (or Metaspace) is full.'],
+    ['How do you investigate a memory leak in production?','Watch heap after GC with metrics, take a heap dump (jcmd <pid> GC.heap_dump), open it in Eclipse MAT, and look at the dominator tree for what holds the most memory.'],
+    ['When would you pick ZGC over G1?','When you need very low pause times with a large heap, such as a latency-sensitive API. G1 is a good default for most services.']],
+ m:['Where does a new Order object created inside a method live?',['On the heap; the method\'s stack holds only the reference','On the stack, because it was created in a method','In Metaspace'],'Objects go on the heap; local variables on the stack just point to them.']},
+'Threads, ExecutorService, CompletableFuture':{
+ x:'Creating a raw thread per task is expensive and has no limit. An ExecutorService keeps a pool of threads and a queue of tasks. CompletableFuture chains async steps, combines results and handles errors without blocking. Always pass your own executor for I/O work, so it does not crowd out the shared ForkJoin pool.',
+ c:`ExecutorService io = Executors.newFixedThreadPool(20);
+
+CompletableFuture<User> user   = CompletableFuture.supplyAsync(() -> userClient.get(id), io);
+CompletableFuture<List<Order>> orders = CompletableFuture.supplyAsync(() -> orderRepo.byUser(id), io);
+
+Profile profile = user.thenCombine(orders, Profile::new)
+    .orTimeout(2, TimeUnit.SECONDS)
+    .exceptionally(ex -> Profile.empty())
+    .join();`,
+ s:'A profile page calls the user service and the order database in parallel, so the response takes the time of the slower call instead of both added together, with a 2-second timeout and a fallback.',
+ q:[['thenApply vs thenCompose?','thenApply maps the result with a normal function. thenCompose is for a function that itself returns a CompletableFuture, so you get a flat future instead of a nested one.'],
+    ['How do you size a thread pool?','CPU-bound work: about the number of cores. I/O-bound work: more threads, roughly cores × (1 + wait time / compute time), then tune with load tests.'],
+    ['What happens to an exception inside supplyAsync?','It is stored in the future. join() throws a CompletionException wrapping it; handle it with exceptionally or handle.']],
+ m:['Two independent remote calls must both finish before building a response. What fits best?',['thenCombine on two CompletableFutures','Calling them one after the other on the request thread','thenCompose of the first into the second'],'thenCombine runs both in parallel and joins the two results.']},
+'Locks, synchronized, volatile, deadlocks':{
+ x:'synchronized makes one thread at a time enter a block and also makes its changes visible to the next thread. volatile only gives visibility, not atomicity, so count++ on a volatile is still unsafe. ReentrantLock adds tryLock with a timeout and fair ordering. A deadlock happens when two threads each hold a lock the other needs. Prevent it by always taking locks in the same order.',
+ c:`void transfer(Account a, Account b, long cents) {
+  Account first  = a.id() < b.id() ? a : b;   // fixed lock order prevents deadlock
+  Account second = a.id() < b.id() ? b : a;
+  synchronized (first) {
+    synchronized (second) {
+      a.debit(cents);
+      b.credit(cents);
+    }
+  }
+}
+
+AtomicLong ordersPlaced = new AtomicLong();
+ordersPlaced.incrementAndGet();   // atomic without a lock`,
+ s:'A wallet service moving money between two accounts, where two opposite transfers at the same time must not freeze each other.',
+ q:[['volatile vs AtomicInteger?','volatile makes a write visible to other threads. AtomicInteger also makes read-modify-write operations like increment atomic, using CAS.'],
+    ['How do you find a deadlock in production?','Take a thread dump (jstack or jcmd Thread.print). The JVM reports "Found one Java-level deadlock" and shows which threads hold and wait for which locks.'],
+    ['When choose ReentrantLock over synchronized?','When you need tryLock with a timeout, interruptible waiting, fairness, or several conditions. Otherwise synchronized is simpler.']],
+ m:['Is count++ safe on a volatile int shared by many threads?',['No, it is read-modify-write and can lose updates','Yes, volatile makes it atomic','Yes, if the threads run on one CPU'],'Use AtomicInteger or a lock for counters.']},
+'SOLID and design patterns (strategy, factory, observer, builder)':{
+ x:'SOLID: each class has one reason to change; extend behaviour without editing tested code; subtypes must work wherever the parent works; keep interfaces small; depend on abstractions, not concrete classes. Strategy swaps an algorithm behind an interface. Factory hides which class gets created. Observer lets many listeners react to an event. Builder creates objects with many optional fields cleanly.',
+ c:`interface PricingStrategy { long price(Cart cart); }
+class RegularPricing implements PricingStrategy { public long price(Cart c) { return c.subtotal(); } }
+class SalePricing implements PricingStrategy {
+  public long price(Cart c) { return Math.round(c.subtotal() * 0.9); }
+}
+
+class Checkout {
+  private final PricingStrategy pricing;            // depends on the abstraction
+  Checkout(PricingStrategy pricing) { this.pricing = pricing; }
+  long total(Cart cart) { return pricing.price(cart); }
+}
+
+Order order = Order.builder().id("o-1").customer("c-9").express(true).build();`,
+ s:'Checkout pricing during a sale: you add SalePricing as a new class and inject it, without touching the checkout code.',
+ q:[['Which SOLID principle does Strategy support?','Open/closed: new behaviour is a new class, and existing code stays unchanged. It also follows dependency inversion, since Checkout depends on an interface.'],
+    ['Factory vs Builder?','A factory decides which type to create. A builder assembles one object step by step when it has many optional parameters.'],
+    ['Where does Spring use these?','Dependency injection is inversion of control; ApplicationEvent listeners are Observer; RestTemplate interceptors are Chain of Responsibility; bean factories are Factory.']],
+ m:['You need 3 interchangeable discount rules chosen at runtime. Which pattern?',['Strategy','Singleton','Builder'],'Strategy puts each rule behind one interface and picks one at runtime.']},
+'Spring Boot: dependency injection, beans, profiles':{
+ x:'Spring creates and wires objects called beans. You declare them with @Component, @Service or @Repository, or with @Bean methods in a @Configuration class. Constructor injection is preferred: dependencies are final, required, and easy to test. Beans are singletons by default, so do not keep request data in fields. Profiles pick different beans and properties per environment, such as dev or prod.',
+ c:`@Service
+public class OrderService {
+  private final OrderRepository repo;
+  private final PaymentClient payments;
+
+  public OrderService(OrderRepository repo, PaymentClient payments) {   // constructor injection
+    this.repo = repo; this.payments = payments;
+  }
+}
+
+@Configuration
+class PaymentConfig {
+  @Bean @Profile("prod") PaymentClient real(@Value("\${pay.url}") String url) { return new HttpPaymentClient(url); }
+  @Bean @Profile("dev")  PaymentClient fake() { return new FakePaymentClient(); }
+}`,
+ s:'Local development uses a fake payment client, and production uses the real one, chosen with spring.profiles.active and no code changes.',
+ q:[['Why constructor injection over field injection?','Dependencies can be final, the object is never half-built, a missing bean fails at startup, and tests can pass mocks through the constructor without Spring.'],
+    ['Two beans implement the same interface. How does Spring choose?','It fails at startup unless one has @Primary, or you name the one you want with @Qualifier.'],
+    ['Is a singleton bean thread-safe?','Only if it has no mutable shared state. Keep services stateless, and keep per-request data in method variables.']],
+ m:['Which annotation picks one of two beans of the same type at the injection point?',['@Qualifier','@Lazy','@Scope'],'@Qualifier("name") says which bean to inject; @Primary sets the default.']},
+'REST API design: status codes, pagination, idempotency, versioning':{
+ x:'Use nouns for resources and HTTP verbs for actions: GET /orders/42, POST /orders. Return honest status codes: 201 for created, 400 for bad input, 404 for not found, 409 for a conflict, 429 for too many requests. Paginate large lists with a cursor. Make POST safe to retry by having the client send an Idempotency-Key. Version the API by URL (/v1) or by header.',
+ c:`@PostMapping("/v1/orders")
+public ResponseEntity<OrderDto> create(@RequestHeader("Idempotency-Key") String key,
+                                       @Valid @RequestBody CreateOrder req) {
+  Optional<Order> seen = orders.findByIdempotencyKey(key);
+  if (seen.isPresent()) return ResponseEntity.ok(OrderDto.of(seen.get()));   // safe retry
+  Order o = orders.create(req, key);
+  return ResponseEntity.created(URI.create("/v1/orders/" + o.id())).body(OrderDto.of(o));
+}
+
+@GetMapping("/v1/orders")
+Page<OrderDto> list(@RequestParam(required = false) String after, @RequestParam(defaultValue = "20") int limit) { ... }`,
+ s:'A mobile app retries "place order" on a flaky network. The idempotency key makes sure the customer is charged once, not twice.',
+ q:[['Offset vs cursor pagination?','Offset (page=50) gets slow on deep pages and can skip or repeat rows when data changes. A cursor ("after id X") stays fast and stable.'],
+    ['Which HTTP methods are idempotent?','GET, PUT and DELETE (and HEAD and OPTIONS). POST is not, which is why an idempotency key is needed for retries.'],
+    ['PUT vs PATCH?','PUT replaces the whole resource. PATCH changes only the fields you send.']],
+ m:['A client sends a valid request that conflicts with the current state, such as cancelling a shipped order. Which status code?',['409 Conflict','500 Internal Server Error','200 OK'],'409 says the request is well-formed but clashes with the resource\'s state.']},
+'Spring Data JPA, Hibernate, N+1 problem, transactions':{
+ x:'JPA maps classes to tables, and Hibernate is the usual implementation. Relationships load lazily by default. The N+1 problem is when you load N orders and then fire one extra query per order to fetch its items. Fix it with JOIN FETCH or an @EntityGraph. @Transactional wraps a method in one database transaction, and changes to loaded entities are saved automatically when it commits.',
+ c:`@Entity class Order {
+  @Id @GeneratedValue Long id;
+  @OneToMany(mappedBy = "order", fetch = FetchType.LAZY) List<OrderItem> items;
+}
+
+interface OrderRepository extends JpaRepository<Order, Long> {
+  @Query("select o from Order o join fetch o.items where o.customerId = :cid")
+  List<Order> findWithItems(@Param("cid") Long customerId);   // 1 query instead of N+1
+}
+
+@Transactional
+public void markShipped(Long id) {
+  orders.findById(id).orElseThrow().setStatus(SHIPPED);   // saved on commit, no save() call needed
+}`,
+ s:'An "order history" page that fired 101 queries for 100 orders now fires one, and response time drops from about 2 seconds to under 100 ms.',
+ q:[['How do you spot N+1 in production?','Turn on SQL logging or Hibernate statistics in a test, or look in APM traces for many identical SELECTs inside one request.'],
+    ['What is LazyInitializationException?','Touching a lazy relationship after the transaction and session have closed. Fetch what you need inside the transaction, or use a DTO query.'],
+    ['Why does @Transactional on a private method do nothing?','Spring applies it through a proxy, which only intercepts public methods called from outside the class.']],
+ m:['Loading 50 customers then reading customer.getOrders() for each fires 51 queries. What fixes it?',['A JOIN FETCH query or an @EntityGraph','Making the method @Transactional','Adding an index on customer id'],'Fetching the relation in the same query removes the extra 50 queries.']},
+'SQL: joins, indexes, query plans, isolation levels':{
+ x:'An INNER JOIN keeps matching rows; a LEFT JOIN keeps every row from the left table. An index (usually a B-tree) turns a full table scan into a fast lookup, but slows writes a little. In a composite index the leftmost column order matters. EXPLAIN ANALYZE shows whether a query uses an index. Isolation levels trade safety for speed: Read Committed stops dirty reads, Repeatable Read gives stable reads within a transaction, and Serializable blocks every anomaly.',
+ c:`-- Customers with no orders in the last 30 days
+SELECT c.id, c.email
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id AND o.created_at > now() - interval '30 days'
+WHERE o.id IS NULL;
+
+-- Supports WHERE customer_id = ? ORDER BY created_at DESC
+CREATE INDEX idx_orders_customer_created ON orders(customer_id, created_at DESC);
+
+EXPLAIN ANALYZE SELECT * FROM orders WHERE customer_id = 42 ORDER BY created_at DESC LIMIT 20;`,
+ s:'A "recent orders" API slowed down as the table grew to 50 million rows. A composite index turned a 3-second sequential scan into a 5 ms index scan.',
+ q:[['Why might a query not use an index you created?','The column is wrapped in a function, the leading column of a composite index is not filtered, types do not match, or the query returns so many rows that a scan is cheaper.'],
+    ['What is a phantom read?','Running the same range query twice in one transaction and getting new rows the second time because another transaction inserted them.'],
+    ['Find the second-highest salary.','SELECT MAX(salary) FROM employees WHERE salary < (SELECT MAX(salary) FROM employees); or use DENSE_RANK() = 2.']],
+ m:['An index on (customer_id, created_at) helps which query?',['WHERE customer_id = ? ORDER BY created_at','WHERE created_at > ? only','WHERE email = ?'],'A composite index works from its leftmost column first.']},
+'NoSQL: DynamoDB keys, partitions, when to choose it':{
+ x:'DynamoDB is a key-value and document store with single-digit-millisecond reads at any scale. Every item has a partition key (hashed to pick a storage partition) and an optional sort key (ordering inside a partition). You design keys around your access patterns first, because there are no joins. A hot partition key, one that gets most of the traffic, throttles requests. Global secondary indexes give extra query patterns.',
+ c:`// Table: Orders   PK = "CUSTOMER#<id>"   SK = "ORDER#<isoDate>#<orderId>"
+QueryRequest q = QueryRequest.builder()
+    .tableName("Orders")
+    .keyConditionExpression("PK = :pk AND begins_with(SK, :prefix)")
+    .expressionAttributeValues(Map.of(
+        ":pk", AttributeValue.fromS("CUSTOMER#42"),
+        ":prefix", AttributeValue.fromS("ORDER#2026-12")))
+    .scanIndexForward(false)   // newest first
+    .limit(20)
+    .build();`,
+ s:'One query returns a customer\'s December orders, newest first, with no joins and the same speed at a thousand or a billion orders.',
+ q:[['When choose DynamoDB over PostgreSQL?','When access patterns are known and simple, scale is huge or spiky, and you want no servers to manage. Choose SQL for ad-hoc queries, joins and complex transactions.'],
+    ['How do you avoid a hot partition?','Choose a high-cardinality partition key, add a random or computed suffix (write sharding) for very hot keys, and cache heavy reads.'],
+    ['Query vs Scan?','Query reads one partition by key and is fast. Scan reads the whole table and is slow and costly, so avoid it in request paths.']],
+ m:['Which DynamoDB key decides which partition an item is stored in?',['The partition key','The sort key','A global secondary index'],'The partition key is hashed to choose the partition; the sort key orders items within it.']},
+'Microservices: service discovery, circuit breaker, retries':{
+ x:'Each service owns its own data and is deployed on its own. Services find each other through service discovery (Kubernetes DNS, Eureka or a load balancer). Remote calls fail, so add timeouts, retries with exponential backoff and jitter (only for safe operations), and a circuit breaker that stops calling a failing service for a while and returns a fallback.',
+ c:`@CircuitBreaker(name = "inventory", fallbackMethod = "assumeInStock")
+@Retry(name = "inventory")
+public boolean inStock(String sku) {
+  return inventoryClient.check(sku);   // remote call
+}
+
+private boolean assumeInStock(String sku, Throwable t) {
+  log.warn("inventory down, using fallback for {}", sku, t);
+  return true;   // let the order through; reserve stock later
+}
+// application.yml: resilience4j.circuitbreaker.instances.inventory.failureRateThreshold: 50`,
+ s:'When the inventory service is slow, checkout keeps working with a fallback instead of every request hanging until timeout.',
+ q:[['Monolith vs microservices: when is a monolith better?','For a small team or an early product. Microservices add network failures, deployment and monitoring cost; split only when team size or scaling needs justify it.'],
+    ['Why add jitter to retries?','Without it, thousands of clients retry at the same moment and hit the recovering service again together.'],
+    ['What are the circuit breaker states?','Closed (calls pass), open (calls fail fast for a while), half-open (a few test calls decide whether to close again).']],
+ m:['A downstream service is failing 60% of calls. What stops your service from piling up waiting threads?',['A circuit breaker that opens and fails fast','More retries with no delay','A bigger thread pool'],'Failing fast protects your threads and gives the other service time to recover.']},
+'Kafka / SQS: queues, ordering, exactly-once, DLQ':{
+ x:'A queue or log separates producers from consumers so spikes do not crash downstream services. Kafka keeps messages in partitions; order is guaranteed only within one partition, so use a key like orderId to keep related events together. SQS standard queues are at-least-once and unordered; FIFO queues keep order per group. Consumers must be idempotent because messages can arrive twice. Messages that keep failing go to a dead-letter queue (DLQ) for later inspection.',
+ c:`// Producer: key by orderId so all events for one order stay in order
+kafkaTemplate.send("order-events", order.id(), new OrderPlaced(order.id(), order.total()));
+
+// Consumer: idempotent, skip events already processed
+@KafkaListener(topics = "order-events", groupId = "billing")
+public void on(OrderPlaced e) {
+  if (processed.existsById(e.eventId())) return;
+  billing.charge(e);
+  processed.save(new ProcessedEvent(e.eventId()));
+}`,
+ s:'Billing, email and analytics each read the same "order placed" events at their own pace. A bad event goes to the DLQ instead of blocking the queue.',
+ q:[['How does Kafka scale consumers?','Partitions are shared among the consumers in a group; each partition goes to one consumer. More partitions allow more parallel consumers.'],
+    ['What is exactly-once in practice?','At-least-once delivery plus idempotent processing. Kafka transactions help between Kafka topics, but side effects like emails still need deduplication.'],
+    ['When use SQS vs Kafka?','SQS for simple job queues with no servers to run. Kafka for high-throughput event streams, replay, and many independent consumers.']],
+ m:['How do you keep all events for one order in order in Kafka?',['Use the orderId as the message key','Use one consumer per message','Set a long retention time'],'Same key means same partition, and order is kept within a partition.']},
+'Caching: Redis, cache-aside, invalidation':{
+ x:'Cache-aside: read from the cache; on a miss, read the database and put the value in the cache with a TTL. On write, update the database and then delete the cache key. Watch for a stampede, where many requests miss at once after expiry; use a short lock or refresh early. Pick an eviction policy (LRU) and keep values small.',
+ c:`@Cacheable(value = "product", key = "#id")
+public Product get(String id) { return repo.findById(id).orElseThrow(); }
+
+@CacheEvict(value = "product", key = "#p.id")
+public Product update(Product p) { return repo.save(p); }
+
+// Without annotations:
+String json = redis.opsForValue().get("product:" + id);
+if (json == null) {
+  Product p = repo.findById(id).orElseThrow();
+  redis.opsForValue().set("product:" + id, toJson(p), Duration.ofMinutes(10));
+}`,
+ s:'Product pages read the same items thousands of times a minute; Redis takes about 95% of reads off the database.',
+ q:[['Why delete the cache entry on write instead of updating it?','Two concurrent writers can update the cache in the wrong order and leave stale data; deleting means the next read loads the fresh value.'],
+    ['What is a cache stampede and how do you stop it?','A hot key expires and hundreds of requests hit the database together. Use a lock so one request reloads, add random TTL jitter, or refresh before expiry.'],
+    ['What should not be cached?','Fast-changing data that must be exact, such as account balances, unless short staleness is acceptable.']],
+ m:['In cache-aside, what happens on a cache miss?',['Read the database, then store the value in the cache','Return an error to the client','Write a blank value to the database'],'The application loads from the source of truth and fills the cache.']},
+'Security: JWT, OAuth 2.0, Spring Security':{
+ x:'Authentication proves who you are; authorization decides what you may do. A JWT is a signed token holding claims (user id, roles, expiry). Servers check the signature, so they need no session store, but a JWT cannot easily be revoked before it expires, so keep access tokens short-lived and use refresh tokens. OAuth 2.0 lets an app act for a user without seeing their password; OpenID Connect adds login on top.',
+ c:`@Bean
+SecurityFilterChain api(HttpSecurity http) throws Exception {
+  return http
+    .csrf(csrf -> csrf.disable())   // stateless API using bearer tokens
+    .authorizeHttpRequests(a -> a
+        .requestMatchers("/v1/health").permitAll()
+        .requestMatchers(HttpMethod.DELETE, "/v1/orders/**").hasRole("ADMIN")
+        .anyRequest().authenticated())
+    .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))   // validate JWTs
+    .build();
+}`,
+ s:'An order API that checks JWTs from your identity provider, where only admins can delete orders.',
+ q:[['Where should a browser keep a JWT?','In an HttpOnly, Secure cookie, which JavaScript cannot read, rather than localStorage, which an XSS attack can read.'],
+    ['How do you revoke a JWT?','Keep access tokens short (5–15 minutes), revoke the refresh token, and for urgent cases check a deny-list of token ids.'],
+    ['Which OAuth flow for a web or mobile app?','Authorization code with PKCE.']],
+ m:['Logging in proves who you are. What is checking whether you may delete an order?',['Authorization','Authentication','Encryption'],'Authentication is identity; authorization is permission.']},
+'Testing: JUnit 5, Mockito, integration tests':{
+ x:'Unit tests check one class with its dependencies mocked; they are fast and many. Integration tests check real wiring with a database or message broker, often with Testcontainers. Keep a pyramid: many unit tests, fewer integration tests, few end-to-end tests. Test behaviour and edge cases, not private details.',
+ c:`@ExtendWith(MockitoExtension.class)
+class OrderServiceTest {
+  @Mock PaymentClient payments;
+  @Mock OrderRepository repo;
+  @InjectMocks OrderService service;
+
+  @Test void declinedPaymentDoesNotSaveOrder() {
+    when(payments.charge(any())).thenReturn(Result.DECLINED);
+    assertThrows(PaymentDeclined.class, () -> service.place(cart()));
+    verify(repo, never()).save(any());
+  }
+}
+
+@SpringBootTest @Testcontainers
+class OrderRepoIT { @Container static PostgreSQLContainer<?> db = new PostgreSQLContainer<>("postgres:16"); }`,
+ s:'A rule that a declined payment never creates an order is locked in by a unit test, and the SQL is checked against real Postgres in an integration test.',
+ q:[['Mock vs stub vs spy?','A stub returns canned answers. A mock also lets you verify calls. A spy wraps a real object and overrides only some methods.'],
+    ['Why use Testcontainers instead of H2?','H2 behaves differently from Postgres or MySQL (SQL dialect, locking), so tests can pass on H2 and fail in production.'],
+    ['What makes tests flaky?','Shared state between tests, real time and sleeps, test order dependence, and network calls. Fix each by isolating or controlling them.']],
+ m:['Which checks that repo.save() was never called?',['verify(repo, never()).save(any())','assertNull(repo)','when(repo.save(any())).thenReturn(null)'],'verify with never() asserts that a call did not happen.']},
+'AWS core: EC2, S3, Lambda, DynamoDB, SQS, IAM':{
+ x:'EC2 gives you virtual servers. S3 stores files as objects with very high durability. Lambda runs your function per event with no servers to manage, and you pay per call. DynamoDB is the managed NoSQL database. SQS is a managed queue. IAM controls who can do what: give each service a role with the least permissions it needs, never long-lived keys in code.',
+ c:`// Lambda triggered by SQS: process each order message
+public class OrderHandler implements RequestHandler<SQSEvent, Void> {
+  private final DynamoDbClient db = DynamoDbClient.create();
+  public Void handleRequest(SQSEvent e, Context ctx) {
+    for (SQSEvent.SQSMessage m : e.getRecords()) {
+      Order o = parse(m.getBody());
+      db.putItem(r -> r.tableName("Orders").item(o.toItem())
+                       .conditionExpression("attribute_not_exists(PK)"));   // idempotent insert
+    }
+    return null;
+  }
+}`,
+ s:'An order pipeline: the API writes to SQS, a Lambda saves each order to DynamoDB, and invoices land in S3. It scales on its own during a sale.',
+ q:[['How do you give an EC2 or Lambda app access to S3?','Attach an IAM role with a policy that allows only the needed actions on that bucket. The SDK picks up temporary credentials automatically.'],
+    ['When choose Lambda over EC2 or containers?','Short, event-driven or spiky work. Avoid it for long jobs (15-minute limit), steady heavy load, or when cold starts hurt latency.'],
+    ['How does SQS keep a message from being lost if a consumer crashes?','The message is hidden for the visibility timeout. If it is not deleted in time, it reappears; after max receives it goes to the DLQ.']],
+ m:['What is the safest way for a Lambda to call DynamoDB?',['An IAM execution role with least-privilege permissions','An access key stored in the code','A shared admin user'],'Roles give short-lived credentials and only the permissions you grant.']},
+'Docker, Kubernetes basics, CI/CD pipelines':{
+ x:'A Docker image packages your app and its runtime so it runs the same everywhere. Kubernetes runs containers: a Deployment keeps N replicas running, a Service gives them one stable address, and probes tell it when a pod is ready or stuck. A CI/CD pipeline builds, tests and scans every commit, then deploys automatically with rolling or canary releases.',
+ c:`# Dockerfile (multi-stage keeps the image small)
+FROM eclipse-temurin:21-jdk AS build
+COPY . /src
+WORKDIR /src
+RUN ./mvnw -q package -DskipTests
+FROM eclipse-temurin:21-jre
+COPY --from=build /src/target/orders.jar /app.jar
+ENTRYPOINT ["java","-XX:MaxRAMPercentage=75","-jar","/app.jar"]
+
+# deployment.yaml (excerpt)
+#   replicas: 3
+#   readinessProbe: httpGet: { path: /actuator/health/readiness, port: 8080 }
+#   resources: requests: { cpu: 500m, memory: 1Gi }`,
+ s:'The order service ships as a container. Every merge to main builds, tests and rolls out to Kubernetes with zero downtime.',
+ q:[['Readiness vs liveness probe?','Readiness says "send me traffic"; failing removes the pod from the Service. Liveness says "I am alive"; failing restarts the pod.'],
+    ['Why set resource requests and limits?','Requests let the scheduler place pods properly; limits stop one pod from starving others. A JVM must fit inside its memory limit or it gets OOM-killed.'],
+    ['Rolling vs canary deploy?','Rolling replaces pods a few at a time. Canary sends a small share of traffic to the new version first and watches error rates before going wider.']],
+ m:['A pod is running but still warming its cache and should not get traffic yet. Which probe handles this?',['Readiness probe','Liveness probe','Startup of a new node'],'A failing readiness probe keeps the pod out of the Service until it is ready.']},
+'Observability: logs, metrics, tracing, alarms':{
+ x:'Logs say what happened; use structured JSON with a correlation or trace id. Metrics show trends: request rate, errors and latency percentiles (p50, p99). Traces follow one request across services and show where the time went. Alert on symptoms users feel, like a high error rate or p99 latency, not on every CPU spike.',
+ c:`// Micrometer metric + structured log with the trace id
+private final Timer placeTimer = Metrics.timer("orders.place.latency");
+
+public Order place(Cart cart) {
+  return placeTimer.record(() -> {
+    Order o = doPlace(cart);
+    log.info("order placed orderId={} total={} items={}", o.id(), o.total(), cart.size());   // trace id added by MDC
+    return o;
+  });
+}
+// Alert: error rate > 2% for 5 minutes, or p99 latency > 800 ms for 10 minutes`,
+ s:'Customers report slow checkout. A trace shows 700 ms spent in the tax service, so you fix the right thing in minutes instead of guessing.',
+ q:[['Why look at p99 latency, not the average?','The average hides the slow tail; p99 shows what the slowest 1% of users feel, and at scale that is many people.'],
+    ['What are the golden signals?','Latency, traffic, errors and saturation.'],
+    ['How do you follow one request across services?','Pass a trace id in headers (W3C traceparent) with OpenTelemetry, and include it in every log line.']],
+ m:['Which signal best shows that a slow tail of users is suffering?',['p99 latency','Average CPU usage','Total log volume'],'Percentiles reveal the slow requests that an average hides.']},
+'Front end for full stack: Angular or React basics, state, HTTP':{
+ x:'A modern front end is built from components that take inputs and emit events. Keep server data (fetched from APIs) separate from UI state (open tabs, form fields). Call APIs from a service layer, handle loading and error states, and never trust the front end for security; the back end must check everything. Angular uses services, RxJS and dependency injection; React uses hooks and a data-fetching library.',
+ c:`// Angular service + component
+@Injectable({ providedIn: 'root' })
+export class OrderApi {
+  constructor(private http: HttpClient) {}
+  list(after?: string) { return this.http.get<Page<Order>>('/v1/orders', { params: after ? { after } : {} }); }
+}
+
+@Component({ selector: 'app-orders', template: \`
+  <p *ngIf="loading">Loading…</p>
+  <li *ngFor="let o of orders">{{ o.id }} · {{ o.total | currency }}</li>\` })
+export class OrdersComponent implements OnInit {
+  orders: Order[] = []; loading = true;
+  constructor(private api: OrderApi) {}
+  ngOnInit() { this.api.list().subscribe({ next: p => { this.orders = p.items; this.loading = false; } }); }
+}`,
+ s:'The order history screen calls the paginated /v1/orders API you built, showing loading and empty states, with checks repeated on the server.',
+ q:[['How do you avoid memory leaks with RxJS subscriptions?','Use the async pipe, or takeUntilDestroyed / takeUntil, so subscriptions end when the component is destroyed.'],
+    ['What is CORS and how do you fix a CORS error?','A browser rule blocking calls to another origin unless the server allows it. Configure allowed origins on the API (Spring CorsConfiguration), not in the front end.'],
+    ['Change detection: how do you make an Angular list fast?','Use OnPush change detection, trackBy in *ngFor, and avoid calling functions in templates.']],
+ m:['Where must the rule "only admins can delete orders" be enforced?',['On the back end API','Only by hiding the button in the UI','In local storage'],'The UI can be bypassed; the server must check permissions.']},
+'Performance: profiling, latency, thread dumps':{
+ x:'Measure before changing anything. Start from p99 latency and traces to find the slow step. Then profile with async-profiler or Java Flight Recorder to see where CPU or allocations go. Thread dumps show what every thread is doing, which reveals blocked or waiting threads. Common fixes: add a missing index, cache hot reads, batch calls, size the connection pool, and stop doing slow work on the request path.',
+ c:`# Thread dump of a running service (find BLOCKED or WAITING threads)
+jcmd <pid> Thread.print > threads.txt
+
+# Record 60 s of CPU and allocation data
+jcmd <pid> JFR.start duration=60s filename=orders.jfr
+
+# Typical finding in threads.txt:
+# "http-nio-8080-exec-42" WAITING on HikariPool.getConnection
+# -> all DB connections busy: a slow query or a pool that is too small`,
+ s:'At peak, checkout latency jumps. Thread dumps show requests waiting for database connections, and the cause is one slow unindexed query holding connections.',
+ q:[['Latency vs throughput?','Latency is how long one request takes; throughput is how many requests per second you handle. Fixing one can hurt the other, such as batching.'],
+    ['What do you check first when an API suddenly gets slow?','Recent deploys, error and latency dashboards, traces for the slow step, database load and slow query logs, and dependency health.'],
+    ['How do you read a thread dump?','Group threads by state and stack. Many threads BLOCKED on the same lock, or WAITING on the same pool, show the bottleneck.']],
+ m:['Many request threads in a dump are WAITING on HikariPool.getConnection. What is the likely problem?',['All DB connections are busy, from slow queries or a small pool','The JVM is out of heap memory','The front end is sending bad JSON'],'Threads are queueing for a connection, so look at slow queries and pool size.']},
+'Your resume projects: 2-minute story for each, with numbers':{
+ x:'Interviewers ask "tell me about a project you are proud of" in nearly every round. Prepare each project as a 2-minute story: the problem and why it mattered, your design and the key trade-off, what you personally built, and the result with numbers (latency, cost, users, incidents). Then expect deep follow-ups on scale, failures and what you would change.',
+ c:`Project story template (fill in, then say it out loud in 2 minutes):
+
+Problem:    "Order history took 6 s to load for large customers, causing complaints."
+Constraint: "Had to keep the existing API contract and stay under $200 a month extra."
+Design:     "Event-driven read model: Kafka -> consumer -> DynamoDB, keyed by customer and date."
+Trade-off:  "Chose eventual consistency, about 2 seconds of delay, for fast reads."
+My part:    "Designed the schema, built the consumer, added the DLQ and alarms."
+Result:     "p99 6 s -> 180 ms; support tickets about slow history dropped 90%."`,
+ s:'Use your own real projects from work. Pick 2 or 3 with clear numbers, and practise each one until it fits in 2 minutes.',
+ q:[['What is the hardest bug you fixed on this project?','Name the symptom, how you narrowed it down (logs, metrics, reproducing it), the root cause, the fix, and what you added so it cannot happen again.'],
+    ['What would you do differently?','Pick a real trade-off: for example, adding idempotency earlier, or a schema that supports a later access pattern. Show you learned.'],
+    ['How did it scale, and what breaks first at 10x?','Give current numbers and name the first bottleneck (a hot partition, connection pool, or third-party limit) and how you would fix it.']],
+ m:['What makes a project answer strong for an SDE 2 interview?',['Clear problem, your own decisions and trade-offs, and results with numbers','A list of every technology the team used','Describing what the team did using "we" throughout'],'Interviewers score your personal impact and judgement, backed by data.']},
+'AI-assisted debugging: read failing tests, fix fast, explain':{
+ x:'Some online assessments now include a debugging task where an AI assistant is available. The skill being tested is judgement: read the failing test and the error first, form a hypothesis, then use the assistant to explore or draft a fix. Check its suggestion against the test and edge cases instead of pasting it blindly, and be ready to explain why the fix is right.',
+ c:`// Failing test
+@Test void discountNeverMakesTotalNegative() {
+  assertEquals(0, pricing.applyCoupon(500, 800));   // expected 0, got -300
+}
+
+// Buggy code
+long applyCoupon(long totalCents, long couponCents) {
+  return totalCents - couponCents;
+}
+
+// Fix after reading the test (the AI may suggest this; you confirm it covers the edge case)
+long applyCoupon(long totalCents, long couponCents) {
+  return Math.max(0, totalCents - couponCents);
+}`,
+ s:'A checkout bug where a big coupon made the order total negative, found from the test name and fixed with a one-line clamp.',
+ q:[['How do you check AI-written code before you commit it?','Read every line, run the tests, add a test for the edge case it might miss, and check names, error handling and performance.'],
+    ['What is your first step on an unfamiliar failing test?','Read the assertion and the actual-versus-expected values, then the stack trace, to find the line where reality differs from intent.'],
+    ['When should you not trust the assistant?','When it changes the test to make it pass, invents APIs, or gives a fix you cannot explain.']],
+ m:['An AI assistant suggests changing the expected value in the failing test so it passes. What do you do?',['Reject it; fix the code so the intended behaviour holds','Accept it, since the tests now pass','Delete the test'],'The test describes the intended behaviour; changing it hides the bug.']},
+'Spring Boot internals: auto-configuration, starters, Actuator, profiles':{
+ x:'A starter (such as spring-boot-starter-web) pulls in a set of libraries. At startup, auto-configuration classes check conditions (@ConditionalOnClass, @ConditionalOnMissingBean) and create sensible default beans, such as an embedded Tomcat or a DataSource. Your own bean always wins over the default. Actuator adds production endpoints: health, metrics and info. Properties load in a fixed order, and profile files (application-prod.yml) override the base file.',
+ c:`// Your bean replaces the auto-configured ObjectMapper because of @ConditionalOnMissingBean
+@Bean ObjectMapper objectMapper() {
+  return JsonMapper.builder().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build();
+}
+
+# application.yml
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+  endpoint.health.probes.enabled: true   # /actuator/health/liveness and /readiness for Kubernetes
+
+# See which auto-configurations matched and why
+java -jar orders.jar --debug`,
+ s:'The order service exposes /actuator/prometheus for metrics and health probes for Kubernetes, and overrides JSON date formatting with one bean.',
+ q:[['How does Spring Boot decide to create a DataSource?','DataSourceAutoConfiguration runs only if a JDBC driver is on the classpath (@ConditionalOnClass) and you have not defined your own DataSource (@ConditionalOnMissingBean).'],
+    ['How do you turn off an auto-configuration?','@SpringBootApplication(exclude = DataSourceAutoConfiguration.class), or the spring.autoconfigure.exclude property.'],
+    ['Which Actuator endpoints are safe to expose publicly?','Usually only health (without details). Keep env, heapdump and others internal or secured, because they can leak secrets.']],
+ m:['You define your own ObjectMapper bean. What happens to Spring Boot\'s default one?',['It backs off because of @ConditionalOnMissingBean','Both are created and Spring fails','The default replaces yours'],'Auto-configuration creates defaults only when you have not provided a bean.']},
+'@Transactional deep dive: propagation, isolation, pitfalls':{
+ x:'Propagation decides what happens when a transactional method calls another one. REQUIRED (the default) joins the current transaction. REQUIRES_NEW pauses it and starts a separate one, useful for an audit log that must be saved even if the main work rolls back. By default Spring rolls back only on unchecked exceptions. Common pitfalls: calling a @Transactional method from the same class (the proxy is skipped), long transactions that hold locks, and remote calls inside a transaction.',
+ c:`@Service class OrderService {
+  @Transactional
+  public void place(Order o) {
+    repo.save(o);
+    audit.record("placed " + o.id());   // separate bean, so the proxy applies
+    payments.charge(o);                 // throws -> order rolls back, audit stays
+  }
+}
+
+@Service class AuditService {
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void record(String msg) { auditRepo.save(new AuditEntry(msg)); }
+}
+
+@Transactional(rollbackFor = IOException.class)   // roll back on a checked exception too
+public void importFile(Path p) throws IOException { ... }`,
+ s:'A failed payment rolls back the order, but the audit entry is still saved, because it runs in its own REQUIRES_NEW transaction.',
+ q:[['Why does calling a @Transactional method from another method in the same class not start a transaction?','The call goes directly to this, not through the Spring proxy that adds the transaction. Move the method to another bean or call through the proxy.'],
+    ['Does Spring roll back on a checked exception?','No, only on RuntimeException and Error by default. Use rollbackFor to include checked exceptions.'],
+    ['Why avoid calling a remote API inside a database transaction?','The transaction holds connections and locks while waiting on the network, which can exhaust the pool and cause deadlocks; and the remote call cannot be rolled back.']],
+ m:['An audit row must be saved even if the main transaction rolls back. Which propagation?',['REQUIRES_NEW','REQUIRED','SUPPORTS'],'REQUIRES_NEW commits independently of the outer transaction.']},
+'Distributed transactions: saga and outbox patterns':{
+ x:'One database transaction cannot span several services. A saga splits the work into local steps, each with a compensating action that undoes it if a later step fails. Steps are coordinated by events (choreography) or by a central orchestrator. The outbox pattern makes "save data and publish an event" safe: write the event to an outbox table in the same local transaction, and a relay publishes it to Kafka afterwards.',
+ c:`@Transactional
+public void placeOrder(Order o) {
+  orders.save(o.withStatus(PENDING));
+  outbox.save(new OutboxEvent("OrderPlaced", o.id(), toJson(o)));   // same transaction as the order
+}
+
+// Relay (or Debezium change data capture) publishes unsent outbox rows
+@Scheduled(fixedDelay = 500)
+void relay() {
+  for (OutboxEvent e : outbox.findUnsent(100)) {
+    kafka.send("orders", e.aggregateId(), e.payload());
+    e.markSent();
+  }
+}
+
+// Saga: Order PENDING -> reserve stock -> charge payment -> CONFIRMED
+// If payment fails: release stock (compensation) -> order CANCELLED`,
+ s:'Placing an order touches Orders, Inventory and Payments. If the payment fails, the stock reservation is released and the order is cancelled, with no two-phase commit.',
+ q:[['Why not two-phase commit across services?','It blocks resources while waiting for every participant, a failed coordinator can leave locks stuck, and many systems like Kafka and most NoSQL stores do not support it.'],
+    ['Choreography vs orchestration?','Choreography: services react to each other\'s events, with no central owner, simple but hard to follow. Orchestration: one service drives the steps, easier to trace and change.'],
+    ['What problem does the outbox solve?','The dual write: saving to the database and sending to Kafka separately can leave one done and the other not. The outbox makes both depend on one local transaction.']],
+ m:['Payment fails after stock was reserved. What does a saga do?',['Runs a compensating step to release the stock','Rolls back all services in one transaction','Ignores it and ships anyway'],'Each completed step has an undo action that runs when a later step fails.']},
+'API gateway and service-to-service security':{
+ x:'An API gateway is the single entry point for clients. It handles routing, authentication, rate limits, TLS and request logging, so each service does not repeat them. Inside the system, services still authenticate each other: with mutual TLS (often through a service mesh like Istio), or with short-lived tokens from the OAuth client-credentials flow. Never trust a request just because it comes from inside the network.',
+ c:`# Spring Cloud Gateway route with rate limiting (application.yml)
+spring.cloud.gateway.routes:
+  - id: orders
+    uri: lb://order-service
+    predicates: [ Path=/v1/orders/** ]
+    filters:
+      - name: RequestRateLimiter
+        args: { redis-rate-limiter.replenishRate: 50, redis-rate-limiter.burstCapacity: 100 }
+      - TokenRelay=
+
+// Service-to-service call with a client-credentials token
+String token = tokenClient.clientCredentials("orders-svc", "inventory.read");
+inventory.get().uri("/stock/{sku}", sku).headers(h -> h.setBearerAuth(token)).retrieve();`,
+ s:'Mobile and web clients call one gateway. The order service calls inventory with its own short-lived token, so a compromised pod cannot call everything.',
+ q:[['What belongs in the gateway vs in the service?','Gateway: cross-cutting concerns like auth checks, rate limits and routing. Service: business rules and fine-grained authorization on its own data.'],
+    ['What is zero trust inside a cluster?','Every call is authenticated and authorized, even between internal services, using mTLS or tokens, because network location proves nothing.'],
+    ['What is the risk of a gateway?','It can become a bottleneck or single point of failure, so run several instances, keep it thin, and keep business logic out of it.']],
+ m:['Which OAuth flow does one backend service use to get a token to call another, with no user involved?',['Client credentials','Authorization code with PKCE','Implicit'],'Client credentials is for machine-to-machine calls.']},
+'Resilience in practice: timeouts, bulkheads, rate limits (Resilience4j)':{
+ x:'Every remote call needs a timeout shorter than your own SLA, or one slow dependency ties up all your threads. A bulkhead caps how many concurrent calls go to one dependency, so it cannot use the whole thread pool. A rate limiter protects you, or a partner API, from too many calls. Combine them with a circuit breaker and a fallback, and test them by injecting failures.',
+ c:`# application.yml
+resilience4j:
+  timelimiter.instances.tax.timeoutDuration: 800ms
+  bulkhead.instances.tax.maxConcurrentCalls: 20
+  ratelimiter.instances.partnerApi: { limitForPeriod: 100, limitRefreshPeriod: 1s, timeoutDuration: 0 }
+  retry.instances.tax: { maxAttempts: 3, waitDuration: 200ms, enableExponentialBackoff: true }
+
+@Bulkhead(name = "tax") @TimeLimiter(name = "tax") @Retry(name = "tax")
+public CompletableFuture<Tax> tax(Cart c) {
+  return CompletableFuture.supplyAsync(() -> taxClient.quote(c), io);
+}`,
+ s:'When the tax service slows down, checkout gives up after 800 ms using a cached estimate, and only 20 threads can ever wait on tax, so the rest of the app stays healthy.',
+ q:[['How do you choose a timeout value?','Look at the dependency\'s p99 latency and your own latency budget; set it a bit above that p99 and below what your caller will wait.'],
+    ['Why can retries make an outage worse?','Each layer multiplies attempts (3 retries at 3 layers = 27 calls), hammering a struggling service. Retry only at one layer, with backoff, jitter and a budget.'],
+    ['What is a bulkhead?','Separate, limited pools per dependency, like compartments in a ship, so one failing dependency cannot sink the whole service.']],
+ m:['A slow dependency is using up all request threads. Which pattern limits the damage directly?',['A bulkhead capping concurrent calls to it','More retries','A bigger heap'],'The bulkhead caps how many threads that one dependency can hold.']},
+'Event-driven design: Kafka consumer groups, idempotent consumers, schema changes':{
+ x:'In event-driven systems, services publish facts ("OrderPlaced") and others react, which keeps services loosely coupled. Each consumer group gets every event; inside a group, partitions are split across instances. Delivery is at-least-once, so consumers must be idempotent. Events are a contract: evolve schemas in backward-compatible ways (add optional fields, never rename or remove), using a schema registry with Avro or Protobuf.',
+ c:`// v1 event
+record OrderPlaced(String eventId, String orderId, long totalCents) {}
+// v2: add an optional field, so old consumers keep working
+record OrderPlaced(String eventId, String orderId, long totalCents, String currency /* may be null */) {}
+
+@KafkaListener(topics = "orders", groupId = "email-service", concurrency = "3")
+public void handle(OrderPlaced e, Acknowledgment ack) {
+  if (seen.putIfAbsent(e.eventId())) {   // dedupe by event id
+    email.sendConfirmation(e.orderId());
+  }
+  ack.acknowledge();   // commit the offset only after success
+}`,
+ s:'Email, analytics and loyalty each subscribe to OrderPlaced with their own consumer group, and adding a currency field breaks none of them.',
+ q:[['What happens when a consumer crashes before committing its offset?','After a rebalance, another instance re-reads from the last committed offset, so the event is processed again; that is why handlers are idempotent.'],
+    ['What is a backward-compatible schema change?','One that old consumers can still read: adding an optional field with a default. Renaming, removing or changing a field\'s type is breaking.'],
+    ['Event vs command?','An event states a fact that happened (OrderPlaced) and anyone may react. A command asks one service to do something (ChargePayment).']],
+ m:['Which schema change is safe for existing consumers?',['Adding an optional field with a default','Renaming totalCents to amount','Changing orderId from string to number'],'Old readers simply ignore or default the new field.']},
+'Database migrations and zero-downtime releases (Flyway, blue/green, canary, feature flags)':{
+ x:'Schema changes go in versioned migration scripts (Flyway or Liquibase) that run automatically and in order. For zero downtime, old and new app versions must both work during the rollout, so use expand and contract: add the new column, deploy code that writes both, backfill, switch reads, then remove the old column in a later release. Blue/green switches all traffic to a new environment; canary shifts a small share first. Feature flags let you turn code on and off without a deploy.',
+ c:`-- V12__add_order_currency.sql   (expand: safe for the old code)
+ALTER TABLE orders ADD COLUMN currency VARCHAR(3);
+
+-- V13__backfill_currency.sql
+UPDATE orders SET currency = 'USD' WHERE currency IS NULL;
+
+-- V14 (a later release, after all code uses currency): contract
+ALTER TABLE orders ALTER COLUMN currency SET NOT NULL;
+
+// Feature flag around the new behaviour
+if (flags.isEnabled("multi-currency-checkout", customerId)) { return newCheckout(cart); }
+return legacyCheckout(cart);`,
+ s:'Adding multi-currency to checkout without any downtime: the column is added first, the code ships behind a flag, and the flag is turned on for 5% of customers before everyone.',
+ q:[['Why can you not rename a column in one release?','During a rolling deploy, old pods still use the old name and fail. Add the new column, write both, migrate reads, then drop the old one later.'],
+    ['How do you roll back a bad release safely?','Keep schema changes backward compatible so the previous version still works, then roll back the code or flip the feature flag off.'],
+    ['Canary vs blue/green?','Canary moves traffic gradually and watches metrics. Blue/green flips everything at once, with instant rollback by flipping back.']],
+ m:['What is the first step to rename a column with zero downtime?',['Add the new column while keeping the old one','Rename it directly in one migration','Stop all traffic during the change'],'Expand first, so old and new code can run side by side.']},
+'Connection and thread pools: HikariCP, @Async, virtual threads (Java 21)':{
+ x:'Database connections are expensive, so HikariCP keeps a small pool and lends them out. More connections is not faster; a pool around 10–30 per instance usually beats 200, because the database has limited CPU. Request threads (Tomcat\'s pool, default 200) wait when connections run out. @Async runs a method on a separate executor, which you should define and size yourself. Java 21 virtual threads make blocking I/O cheap, so you can have thousands of concurrent requests, but connections are still limited.',
+ c:`# application.yml
+spring.datasource.hikari:
+  maximum-pool-size: 20
+  connection-timeout: 2000      # fail fast instead of hanging
+spring.threads.virtual.enabled: true   # Spring Boot 3.2+: virtual threads for request handling
+
+@Configuration @EnableAsync
+class AsyncConfig {
+  @Bean ThreadPoolTaskExecutor emailExecutor() {
+    ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+    ex.setCorePoolSize(4); ex.setMaxPoolSize(8); ex.setQueueCapacity(500);
+    ex.setThreadNamePrefix("email-"); return ex;
+  }
+}
+
+@Async("emailExecutor") public void sendReceipt(Order o) { mail.send(o); }`,
+ s:'At peak, the order API sends receipts on its own small email pool, so slow email never blocks checkout threads, and the database pool is capped at what Postgres handles well.',
+ q:[['Why can a bigger connection pool make things slower?','The database has a fixed number of cores. Too many connections means context switching and lock contention, so each query gets slower.'],
+    ['Do virtual threads remove the need for pool sizing?','No. They remove the cost of blocked threads, but the database pool, rate limits and downstream capacity still cap throughput.'],
+    ['What is wrong with @Async on the default executor?','Older Spring versions created a new thread per task with no limit. Always define a bounded executor with a queue.']],
+ m:['What does maximum-pool-size limit in HikariCP?',['How many database connections are open at once','How many HTTP requests the app accepts','How many threads the JVM can create'],'It caps concurrent connections; requests beyond that wait up to connection-timeout.']},
+'Production incidents: debugging live issues, rollback, postmortems':{
+ x:'In an incident, restore service first and find the root cause second. Check what changed (deploys, config, traffic, a dependency), look at dashboards and traces, and use the fastest safe fix: roll back, flip a feature flag, scale out or fail over. Communicate status regularly. Afterwards, write a blameless postmortem: timeline, impact, root cause, why it was not caught, and action items with owners.',
+ c:`Incident checklist
+
+1. Detect   alert: checkout error rate 12% (normal < 0.5%)
+2. Triage   impact: 30% of checkouts failing since 14:05; started 3 min after deploy v2.41
+3. Mitigate roll back to v2.40 -> errors back to 0.3% at 14:18
+4. Diagnose v2.41 called the new tax API without a timeout; the tax API was slow
+5. Fix      add timeout + fallback; add a canary step to the pipeline
+6. Learn    postmortem: timeline, impact, root cause, 3 action items with owners and dates`,
+ s:'A deploy breaks checkout for 13 minutes. Rolling back first and then debugging calmly keeps the impact small, and the postmortem adds a canary step so it cannot recur.',
+ q:[['Tell me about a production incident you handled.','Use STAR: impact in numbers, what you checked first, how you mitigated, the root cause, and the lasting fix. Amazon interviewers often link this to Ownership and Dive Deep.'],
+    ['Why roll back first instead of fixing forward?','It is usually the fastest, best-tested way to stop customer impact. Fix forward only when rolling back is impossible or riskier.'],
+    ['What makes a postmortem blameless?','It looks at systems and processes, not people, so engineers share details honestly, which leads to real fixes.']],
+ m:['Errors spike 3 minutes after a deploy. What is usually the best first move?',['Roll back the deploy, then investigate','Start rewriting the failing service','Wait an hour to see if it recovers'],'Restore service first; the deploy is the most likely cause.']}
+};
+
+// Low-level designs. x: requirements and entities, c: Java class sketch, s: patterns and why, q: follow-ups, m: check
+Object.assign(LEARN,{
+'Parking lot':{
+ x:'Requirements: several floors, spot sizes (small, regular, large), vehicles of matching sizes, issue a ticket on entry, charge by duration on exit, show free spots per floor. Entities: ParkingLot, Floor, Spot, Vehicle, Ticket, FeeCalculator, SpotFinder.',
+ c:`enum Size { SMALL, REGULAR, LARGE }
+record Vehicle(String plate, Size size) {}
+class Spot { final String id; final Size size; Vehicle parked;
+  Spot(String id, Size size) { this.id = id; this.size = size; }
+  boolean fits(Vehicle v) { return parked == null && size.compareTo(v.size()) >= 0; } }
+record Ticket(String id, Spot spot, Vehicle vehicle, Instant in) {}
+
+interface SpotFinder { Optional<Spot> find(List<Floor> floors, Vehicle v); }   // strategy: nearest, cheapest
+interface FeeCalculator { long fee(Duration d, Size s); }                      // strategy: hourly, weekend
+
+class ParkingLot {
+  private final List<Floor> floors; private final SpotFinder finder; private final FeeCalculator fees;
+  synchronized Ticket enter(Vehicle v) {
+    Spot s = finder.find(floors, v).orElseThrow(() -> new IllegalStateException("Lot full"));
+    s.parked = v; return new Ticket(UUID.randomUUID().toString(), s, v, Instant.now());
+  }
+  synchronized long exit(Ticket t) {
+    t.spot().parked = null;
+    return fees.fee(Duration.between(t.in(), Instant.now()), t.spot().size);
+  }
+}`,
+ s:'Strategy for choosing a spot and for pricing, so a weekend rate or an EV-only rule is a new class, not an edit. Singleton is often suggested for ParkingLot, but dependency injection is cleaner and easier to test.',
+ q:[['How do you stop two cars getting the same spot at two gates?','Make the find-and-assign step atomic: a lock per floor, a synchronized method, or a compare-and-set on the spot. With a database, use a conditional update.'],
+    ['How do you add electric vehicle charging spots?','Add a spot type or capability, a new SpotFinder rule that prefers charging spots for EVs, and a FeeCalculator that adds the charging cost. Existing classes stay unchanged.'],
+    ['How do you show free spots per floor quickly?','Keep a counter per floor and size, updated on enter and exit, instead of scanning every spot.']],
+ m:['Pricing must change for weekends without editing ParkingLot. Which pattern?',['Strategy (FeeCalculator)','Singleton','Observer'],'Swap in a different FeeCalculator implementation.']},
+'LRU cache':{
+ x:'Requirements: get and put in O(1), a fixed capacity, and evicting the least recently used entry when full. Idea: a HashMap from key to node for O(1) lookup, plus a doubly linked list ordered by recent use, so moving a node to the front and removing the tail are both O(1).',
+ c:`class LRUCache<K, V> {
+  private final int cap; private final Map<K, Node<K, V>> map = new HashMap<>();
+  private final Node<K, V> head = new Node<>(null, null), tail = new Node<>(null, null);
+  LRUCache(int cap) { this.cap = cap; head.next = tail; tail.prev = head; }
+
+  V get(K k) { Node<K, V> n = map.get(k); if (n == null) return null; moveToFront(n); return n.v; }
+
+  void put(K k, V v) {
+    Node<K, V> n = map.get(k);
+    if (n != null) { n.v = v; moveToFront(n); return; }
+    if (map.size() == cap) { Node<K, V> lru = tail.prev; unlink(lru); map.remove(lru.k); }
+    n = new Node<>(k, v); map.put(k, n); addFront(n);
+  }
+  private void moveToFront(Node<K, V> n) { unlink(n); addFront(n); }
+  private void unlink(Node<K, V> n) { n.prev.next = n.next; n.next.prev = n.prev; }
+  private void addFront(Node<K, V> n) { n.next = head.next; n.prev = head; head.next.prev = n; head.next = n; }
+  static class Node<K, V> { K k; V v; Node<K, V> prev, next; Node(K k, V v) { this.k = k; this.v = v; } }
+}
+// Shortcut in interviews (say it, then build the real one): new LinkedHashMap<>(cap, 0.75f, true) + removeEldestEntry`,
+ s:'Sentinel head and tail nodes remove null checks. For thread safety, wrap get and put in a lock, or shard the cache into several LRUs by key hash.',
+ q:[['Why a doubly linked list and not a singly linked one?','Removing a node from the middle needs its previous node; with a singly linked list that lookup is O(n).'],
+    ['How would you make it thread-safe?','A ReentrantLock around get and put (get changes order too), or lock striping with N smaller caches chosen by key hash to reduce contention.'],
+    ['How do you add a time-to-live?','Store an expiry time in each node, treat expired entries as misses on get, and clean up lazily or with a background sweep.']],
+ m:['Why does LRU get() need to change the list?',['A get makes the key most recently used, so it moves to the front','It does not; only put changes the list','To delete the key after reading'],'Recency is updated on every access, not only on writes.']},
+'Elevator system':{
+ x:'Requirements: several elevators, hall calls (floor and direction) and car calls (a destination from inside), choose which elevator serves a call, and move efficiently. Entities: Elevator (current floor, direction, state, a set of stops), Request, Dispatcher, ElevatorController.',
+ c:`enum Dir { UP, DOWN, IDLE }
+record Request(int floor, Dir dir) {}
+
+class Elevator {
+  int floor = 0; Dir dir = Dir.IDLE;
+  final TreeSet<Integer> up = new TreeSet<>(), down = new TreeSet<>();
+  void addStop(int f) { if (f > floor) up.add(f); else if (f < floor) down.add(f); }
+  void step() {                                   // SCAN: finish the current direction first
+    if (dir != Dir.DOWN && !up.isEmpty()) { floor = up.pollFirst(); dir = Dir.UP; }
+    else if (!down.isEmpty()) { floor = down.pollLast(); dir = Dir.DOWN; }
+    else dir = Dir.IDLE;
+  }
+}
+
+interface Dispatcher { Elevator choose(List<Elevator> cars, Request r); }   // strategy
+class NearestSameDirection implements Dispatcher {
+  public Elevator choose(List<Elevator> cars, Request r) {
+    return cars.stream().min(Comparator.comparingInt(e -> cost(e, r))).orElseThrow();
+  }
+  int cost(Elevator e, Request r) { int d = Math.abs(e.floor - r.floor()); return e.dir == Dir.IDLE || e.dir == r.dir() ? d : d + 20; }
+}`,
+ s:'State (idle, moving, doors open) for each car, and Strategy for dispatching, so you can switch to a rush-hour algorithm. TreeSet keeps stops sorted for the SCAN movement.',
+ q:[['How do you avoid an elevator bouncing up and down?','Use SCAN: keep moving in the current direction until there are no more stops that way, then reverse.'],
+    ['How do you add a VIP or fire-service mode?','A new state that ignores hall calls and goes straight to the chosen floor, handled by the controller without changing the dispatcher.'],
+    ['What is the concurrency risk?','Many requests arrive while cars move; guard each car\'s stop sets with a lock, or let one controller thread own all state and take requests from a queue.']],
+ m:['Which structure keeps an elevator\'s pending stops in floor order?',['TreeSet<Integer>','HashSet<Integer>','A plain array'],'TreeSet is sorted, so the next stop up or down is O(log n).']},
+'Vending machine':{
+ x:'Requirements: select a product, insert coins or a card, dispense the item and change, refund on cancel, and handle out-of-stock. The machine behaves differently in each state, which is the classic case for the State pattern. Entities: VendingMachine, State (Idle, HasMoney, Dispensing), Inventory, Product, Coin.',
+ c:`interface State { void insert(VM m, int cents); void select(VM m, String code); void cancel(VM m); }
+
+class Idle implements State {
+  public void insert(VM m, int c) { m.balance += c; m.state = new HasMoney(); }
+  public void select(VM m, String code) { m.show("Insert money first"); }
+  public void cancel(VM m) {}
+}
+class HasMoney implements State {
+  public void insert(VM m, int c) { m.balance += c; }
+  public void select(VM m, String code) {
+    Product p = m.inventory.get(code);
+    if (p == null || p.qty() == 0) { m.show("Sold out"); return; }
+    if (m.balance < p.price()) { m.show("Need " + (p.price() - m.balance)); return; }
+    m.inventory.take(code); m.refund(m.balance - p.price()); m.balance = 0; m.state = new Idle();
+  }
+  public void cancel(VM m) { m.refund(m.balance); m.balance = 0; m.state = new Idle(); }
+}
+class VM { State state = new Idle(); int balance; Inventory inventory;
+  void insert(int c) { state.insert(this, c); } void select(String s) { state.select(this, s); } void cancel() { state.cancel(this); }
+  void refund(int c) { /* coin dispenser */ } void show(String msg) { } }`,
+ s:'State removes big if/else blocks: each state class handles only the actions that make sense in it. Adding a Maintenance state is one new class.',
+ q:[['How do you give change with the fewest coins?','Greedy by largest coin works for standard coin sets; for unusual sets use dynamic programming. Also check the machine actually has those coins.'],
+    ['How do you add card payments?','A PaymentMethod interface with Coin and Card implementations; the HasMoney state just checks the authorised amount.'],
+    ['What if power fails mid-dispense?','Persist the transaction state before dispensing, and on restart refund or complete the open transaction.']],
+ m:['The machine must act differently when idle, holding money or dispensing. Which pattern fits?',['State','Factory','Decorator'],'Each state is its own class with its own behaviour.']},
+'Library management':{
+ x:'Requirements: search books, members borrow and return copies, a limit per member, due dates and fines, reservations when all copies are out, and notifications when a reserved book is back. Entities: Book (title info), BookCopy (one physical item), Member, Loan, Reservation, FinePolicy, NotificationService.',
+ c:`record Book(String isbn, String title, String author) {}
+class BookCopy { final String barcode; final Book book; boolean available = true; }
+record Loan(BookCopy copy, Member member, LocalDate due) {}
+
+class LibraryService {
+  private final FinePolicy fines; private final ReservationQueue reservations; private final Notifier notifier;
+  Loan borrow(Member m, BookCopy c) {
+    if (!c.available || m.activeLoans() >= m.limit()) throw new IllegalStateException("Cannot borrow");
+    c.available = false; Loan l = new Loan(c, m, LocalDate.now().plusDays(14)); m.add(l); return l;
+  }
+  long giveBack(Loan l) {
+    l.copy().available = true; l.member().remove(l);
+    reservations.next(l.copy().book).ifPresent(r -> notifier.notify(r.member(), "Your reserved book is back"));   // observer
+    return fines.fine(l.due(), LocalDate.now());
+  }
+}
+interface FinePolicy { long fine(LocalDate due, LocalDate returned); }`,
+ s:'Separating Book from BookCopy is the key modelling point. Strategy for the fine policy, Observer (or a queue) for reservation notifications.',
+ q:[['Why separate Book and BookCopy?','Title and author belong to the book; availability, barcode and condition belong to each physical copy. A library has many copies of one book.'],
+    ['How do you handle two members trying to borrow the last copy at once?','Make the availability check and update atomic: a lock, a synchronized method, or a database update with WHERE available = true.'],
+    ['How would search scale to millions of books?','Index title and author in a search engine like Elasticsearch, kept in sync by events, rather than scanning the database.']],
+ m:['A library owns 5 copies of the same title. How should you model it?',['One Book with 5 BookCopy objects','5 separate Book objects','One Book with a quantity field only'],'Copies carry their own barcode and availability.']},
+'Splitwise (expense sharing)':{
+ x:'Requirements: add an expense paid by one person and split equally, by exact amounts or by percentage; track who owes whom; show balances; and simplify debts so the group settles with the fewest payments. Entities: User, Group, Expense, Split (EqualSplit, ExactSplit, PercentSplit), BalanceSheet.',
+ c:`interface SplitStrategy { Map<String, Long> shares(long totalCents, List<String> users, Map<String, Long> input); }
+class EqualSplit implements SplitStrategy {
+  public Map<String, Long> shares(long t, List<String> us, Map<String, Long> in) {
+    Map<String, Long> m = new HashMap<>(); long each = t / us.size(), rem = t % us.size();
+    for (int i = 0; i < us.size(); i++) m.put(us.get(i), each + (i < rem ? 1 : 0));   // no lost cents
+    return m;
+  }
+}
+
+class Ledger {
+  final Map<String, Long> net = new HashMap<>();   // positive = is owed, negative = owes
+  void add(String payer, long total, Map<String, Long> shares) {
+    net.merge(payer, total, Long::sum);
+    shares.forEach((u, s) -> net.merge(u, -s, Long::sum));
+  }
+}
+// Simplify debts: repeatedly match the largest creditor with the largest debtor (two heaps)`,
+ s:'Strategy for each split type. Store money in cents (long), never double, and hand out the remainder cents so the shares always add up to the total.',
+ q:[['How do you minimise the number of payments?','Compute each person\'s net balance, then greedily match the biggest debtor with the biggest creditor using two priority queues. Each match settles at least one person.'],
+    ['Why store amounts in cents?','Floating-point cannot represent most decimals exactly, so totals drift. Integers in the smallest unit are exact.'],
+    ['How do you validate a percentage split?','Check the percentages add to 100 and the computed shares add to the total, after distributing rounding cents.']],
+ m:['Which type should hold money amounts?',['long cents (or BigDecimal)','double','float'],'Floating point causes rounding errors in money.']},
+'Movie ticket booking':{
+ x:'Requirements: browse movies and shows by city, see a seat map, hold seats for a few minutes while paying, confirm on payment, and release held seats if payment fails or times out. The hard part is preventing double booking. Entities: Movie, Theatre, Screen, Show, Seat, ShowSeat (status per show), Booking, Payment.',
+ c:`enum SeatStatus { FREE, HELD, BOOKED }
+class ShowSeat { final String seatId; SeatStatus status = SeatStatus.FREE; Instant holdUntil; String heldBy; }
+
+class BookingService {
+  // In a database: UPDATE show_seat SET status='HELD', held_by=?, hold_until=now()+interval '10 min'
+  //                WHERE show_id=? AND seat_id IN (...) AND (status='FREE' OR hold_until < now())
+  //                -> succeeds only if the affected row count equals the number of seats requested
+  synchronized boolean hold(Show show, List<String> seats, String user) {
+    List<ShowSeat> ss = show.seats(seats);
+    if (!ss.stream().allMatch(s -> s.status == SeatStatus.FREE || s.holdUntil.isBefore(Instant.now()))) return false;
+    ss.forEach(s -> { s.status = SeatStatus.HELD; s.heldBy = user; s.holdUntil = Instant.now().plusSeconds(600); });
+    return true;
+  }
+  void confirm(Show show, List<String> seats, String user) {
+    show.seats(seats).forEach(s -> { if (user.equals(s.heldBy)) s.status = SeatStatus.BOOKED; });
+  }
+}`,
+ s:'ShowSeat (a seat for one show) is the key model. Holding seats with an expiry plus an atomic conditional update stops double booking without long locks.',
+ q:[['How do you prevent two users booking the same seat?','An atomic conditional update (WHERE status = FREE) or optimistic locking with a version column; only one transaction succeeds.'],
+    ['What happens if the user never pays?','The hold expires; a background job or the next hold attempt treats expired holds as free.'],
+    ['How do you handle a payment that succeeds after the hold expired?','Check the hold on confirm; if the seat was taken, refund automatically and tell the user.']],
+ m:['What stops two people booking seat A5 at the same moment?',['An atomic conditional update on the seat status','Showing the seat map faster','Retrying the payment'],'Only one update matching status = FREE can succeed.']},
+'ATM':{
+ x:'Requirements: insert card, enter PIN, check balance, withdraw cash in available notes, deposit, and handle errors (wrong PIN 3 times, not enough cash, network down). Entities: ATM, Card, Account (at the bank), CashDispenser, Transaction, and states (Idle, CardInserted, Authenticated).',
+ c:`interface AtmState { void insertCard(Atm a, Card c); void enterPin(Atm a, String pin); void withdraw(Atm a, long cents); void eject(Atm a); }
+
+class CashDispenser {          // chain of responsibility: 2000 -> 500 -> 100 notes
+  private final TreeMap<Integer, Integer> notes = new TreeMap<>(Comparator.reverseOrder());
+  Optional<Map<Integer, Integer>> plan(int amount) {
+    Map<Integer, Integer> out = new LinkedHashMap<>(); int left = amount;
+    for (var e : notes.entrySet()) { int n = Math.min(left / e.getKey(), e.getValue()); if (n > 0) { out.put(e.getKey(), n); left -= n * e.getKey(); } }
+    return left == 0 ? Optional.of(out) : Optional.empty();
+  }
+}
+
+class Authenticated implements AtmState {
+  public void withdraw(Atm a, long cents) {
+    var plan = a.dispenser.plan((int) (cents / 100)).orElseThrow(() -> new IllegalStateException("Cannot make this amount"));
+    a.bank.debit(a.account, cents, a.txnId());   // idempotent with a transaction id
+    a.dispenser.dispense(plan);
+  }
+  public void insertCard(Atm a, Card c) {} public void enterPin(Atm a, String p) {} public void eject(Atm a) { a.state = new Idle(); }
+}`,
+ s:'State for the session flow and Chain of Responsibility (or a greedy loop) for note dispensing. Debit at the bank with a transaction id so a retry never double-charges.',
+ q:[['What if the debit succeeds but the cash does not come out?','Record the transaction as pending before dispensing; if dispensing fails, reverse the debit with the same transaction id. Reconciliation catches anything left over.'],
+    ['How do you lock the card after 3 wrong PINs?','The bank counts failed attempts per card and blocks it; the ATM keeps the card and shows a message.'],
+    ['Why check the dispenser plan before debiting?','So you never charge for an amount the machine cannot make with its notes.']],
+ m:['Withdraw 2,600 with 2000, 500 and 100 notes available. What does the greedy plan give?',['1×2000, 1×500, 1×100','26×100','2×2000 then fail'],'Take the largest note that fits each time, while notes last.']},
+'Rate limiter (classes)':{
+ x:'Requirements: limit each client to N requests per time window, decide fast and in memory, support different limits per plan, and be thread-safe. Common algorithms: token bucket (allows short bursts), sliding window log or counter (smooth), fixed window (simple but bursty at edges). Entities: RateLimiter interface, TokenBucket, a registry of buckets per client.',
+ c:`interface RateLimiter { boolean allow(String clientId); }
+
+class TokenBucketLimiter implements RateLimiter {
+  private final long capacity; private final double refillPerNano;
+  private final ConcurrentHashMap<String, Bucket> buckets = new ConcurrentHashMap<>();
+  TokenBucketLimiter(long capacity, long perSecond) { this.capacity = capacity; this.refillPerNano = perSecond / 1e9; }
+
+  public boolean allow(String id) {
+    Bucket b = buckets.computeIfAbsent(id, k -> new Bucket(capacity));
+    synchronized (b) {
+      long now = System.nanoTime();
+      b.tokens = Math.min(capacity, b.tokens + (now - b.last) * refillPerNano); b.last = now;
+      if (b.tokens >= 1) { b.tokens -= 1; return true; }
+      return false;
+    }
+  }
+  static class Bucket { double tokens; long last = System.nanoTime(); Bucket(long t) { tokens = t; } }
+}`,
+ s:'Strategy for the algorithm behind one RateLimiter interface; a per-client lock keeps it thread-safe without one global lock.',
+ q:[['Token bucket vs fixed window?','Token bucket refills smoothly and allows controlled bursts. A fixed window can let 2× the limit through around the window boundary.'],
+    ['How do you make it work across many servers?','Keep counters in Redis with an atomic Lua script or INCR plus EXPIRE, or use a gateway that rate limits centrally.'],
+    ['How do you stop the bucket map growing forever?','Evict idle clients, for example with a Caffeine cache that expires buckets after a few minutes of no use.']],
+ m:['Which algorithm naturally allows a short burst while keeping the average rate?',['Token bucket','Fixed window counter','No limit'],'Saved-up tokens allow a burst up to the bucket capacity.']},
+'Logger framework':{
+ x:'Requirements: log levels (DEBUG, INFO, WARN, ERROR), several destinations (console, file, remote), a format per destination, filtering by level, and logging that never slows down the caller. Entities: Logger, LogLevel, LogRecord, Appender (destination), Formatter, and an async queue.',
+ c:`enum Level { DEBUG, INFO, WARN, ERROR }
+record LogRecord(Level level, String msg, Instant at, String thread) {}
+
+interface Formatter { String format(LogRecord r); }
+interface Appender { void append(LogRecord r); }
+
+class ConsoleAppender implements Appender {
+  private final Formatter f; ConsoleAppender(Formatter f) { this.f = f; }
+  public void append(LogRecord r) { System.out.println(f.format(r)); }
+}
+
+class Logger {
+  private final Level min; private final List<Appender> appenders;
+  private final BlockingQueue<LogRecord> q = new ArrayBlockingQueue<>(10_000);
+  Logger(Level min, List<Appender> appenders) {
+    this.min = min; this.appenders = appenders;
+    Thread t = new Thread(() -> { while (true) { try { var r = q.take(); appenders.forEach(a -> a.append(r)); } catch (InterruptedException e) { return; } } });
+    t.setDaemon(true); t.start();
+  }
+  void log(Level l, String msg) { if (l.compareTo(min) >= 0) q.offer(new LogRecord(l, msg, Instant.now(), Thread.currentThread().getName())); }
+}`,
+ s:'Observer-like fan-out to many appenders, Strategy for formatters, and a producer-consumer queue so slow disks never block request threads.',
+ q:[['What do you do when the log queue is full?','Pick a policy: drop DEBUG first, drop the oldest, or block briefly. Never block request threads indefinitely.'],
+    ['How do you add a new destination like Kafka?','Write a KafkaAppender implementing Appender and register it; nothing else changes.'],
+    ['How do you avoid building expensive messages that are filtered out?','Check the level first, or use suppliers or {} placeholders so formatting happens only if the message will be written.']],
+ m:['Why push log records onto a queue instead of writing directly?',['So slow I/O never blocks the calling thread','To make logs smaller','To encrypt them'],'A background thread does the slow writing.']},
+'Pub-sub / event bus':{
+ x:'Requirements: publishers send messages to topics, many subscribers receive each message, subscribers can join and leave, slow subscribers should not block others, and delivery is at least once. Entities: Broker, Topic, Subscriber, Message, and per-subscriber queues or offsets.',
+ c:`interface Subscriber { void onMessage(Message m); }
+record Message(String id, String topic, String payload) {}
+
+class Topic {
+  private final List<Message> log = new CopyOnWriteArrayList<>();                 // append-only
+  private final Map<Subscriber, AtomicInteger> offsets = new ConcurrentHashMap<>();
+  void publish(Message m) { log.add(m); }
+  void subscribe(Subscriber s) { offsets.putIfAbsent(s, new AtomicInteger(log.size())); }
+  void deliver(ExecutorService pool) {
+    offsets.forEach((s, off) -> pool.submit(() -> {
+      while (off.get() < log.size()) { s.onMessage(log.get(off.get())); off.incrementAndGet(); }   // advance after success
+    }));
+  }
+}
+
+class Broker {
+  private final Map<String, Topic> topics = new ConcurrentHashMap<>();
+  void publish(Message m) { topics.computeIfAbsent(m.topic(), t -> new Topic()).publish(m); }
+}`,
+ s:'Observer at its core. Keeping an offset per subscriber (like Kafka) means a slow subscriber only falls behind; it does not block others, and it can replay.',
+ q:[['Push vs pull delivery?','Push sends to subscribers as messages arrive and needs back-pressure. Pull lets each subscriber fetch at its own pace from its offset, which is what Kafka does.'],
+    ['How do you get at-least-once delivery?','Advance the offset only after the subscriber has processed the message successfully; on failure, retry from the same offset.'],
+    ['How do you stop the log growing forever?','Retention by time or size, and delete segments that every subscriber has passed.']],
+ m:['How does each subscriber read at its own pace from the same topic?',['A separate offset per subscriber','One shared offset for all','Deleting each message after the first read'],'Per-subscriber offsets decouple fast and slow readers.']},
+'Snake and ladder or chess':{
+ x:'Snake and ladder: a Board (size, snakes and ladders as jumps), Players with positions, a Dice, and a Game loop that rolls, moves, applies a jump, and checks the win. Chess: a Board of Squares, Pieces with their own move rules, a Move, a Game with turns, check and checkmate detection. Both test clean OOP and extensibility.',
+ c:`// Snake and ladder
+class Board { final int size; final Map<Integer, Integer> jumps;   // snake: 97->12, ladder: 4->25
+  Board(int size, Map<Integer, Integer> jumps) { this.size = size; this.jumps = jumps; }
+  int next(int pos, int roll) { int p = pos + roll; if (p > size) return pos; return jumps.getOrDefault(p, p); } }
+
+interface Dice { int roll(); }
+class Game {
+  private final Board board; private final Dice dice; private final Deque<Player> turn;
+  Game(Board b, Dice d, List<Player> ps) { board = b; dice = d; turn = new ArrayDeque<>(ps); }
+  Player play() {
+    while (true) {
+      Player p = turn.poll(); p.pos = board.next(p.pos, dice.roll());
+      if (p.pos == board.size) return p;
+      turn.offer(p);
+    }
+  }
+}
+
+// Chess: each piece knows its moves (polymorphism)
+abstract class Piece { final boolean white; Piece(boolean w) { white = w; } abstract List<Move> moves(Board b, Square from); }`,
+ s:'Polymorphism lets each chess piece own its move rules. Injecting Dice (an interface) makes the game testable with a fixed sequence of rolls.',
+ q:[['How do you test a game that uses random dice?','Inject a Dice interface; tests pass a fake dice that returns a fixed sequence.'],
+    ['In chess, how do you detect checkmate?','The king is in check, and no legal move (any piece, any destination) removes the check. Generate moves, apply each on a copy, and test.'],
+    ['How would you add undo in chess?','Store each Move with what it captured on a stack (Command pattern) and reverse it on undo.']],
+ m:['How do you make a dice-based game testable?',['Inject a Dice interface and use a fixed fake in tests','Call Math.random() directly','Run the test many times'],'Dependency injection makes randomness controllable.']},
+'Food delivery app':{
+ x:'Requirements: browse restaurants and menus, place an order, pay, assign a delivery partner, track the order status live, and notify the customer at each step. Entities: Customer, Restaurant, MenuItem, Cart, Order (with a status lifecycle), DeliveryPartner, AssignmentStrategy, NotificationService.',
+ c:`enum Status { PLACED, ACCEPTED, PREPARING, PICKED_UP, DELIVERED, CANCELLED }
+
+class Order {
+  private Status status = Status.PLACED; private final List<OrderListener> listeners = new ArrayList<>();
+  private static final Map<Status, Set<Status>> NEXT = Map.of(
+      Status.PLACED, Set.of(Status.ACCEPTED, Status.CANCELLED),
+      Status.ACCEPTED, Set.of(Status.PREPARING, Status.CANCELLED),
+      Status.PREPARING, Set.of(Status.PICKED_UP),
+      Status.PICKED_UP, Set.of(Status.DELIVERED));
+  void moveTo(Status s) {
+    if (!NEXT.getOrDefault(status, Set.of()).contains(s)) throw new IllegalStateException(status + " -> " + s);
+    status = s; listeners.forEach(l -> l.changed(this, s));   // observer: push, SMS, tracking
+  }
+}
+
+interface AssignmentStrategy { Optional<DeliveryPartner> assign(Order o, List<DeliveryPartner> nearby); }
+class NearestIdlePartner implements AssignmentStrategy {
+  public Optional<DeliveryPartner> assign(Order o, List<DeliveryPartner> ps) {
+    return ps.stream().filter(DeliveryPartner::idle).min(Comparator.comparingDouble(p -> p.distanceTo(o.restaurant())));
+  }
+}`,
+ s:'An explicit state machine for order status stops invalid jumps. Observer drives notifications and tracking; Strategy decides partner assignment.',
+ q:[['How do you stop an order jumping from PLACED to DELIVERED?','Keep allowed transitions in a map, as in the code, and reject anything else.'],
+    ['How do you find nearby delivery partners fast?','Store partner locations in a geo index (geohash or Redis GEO) and query a radius, instead of scanning everyone.'],
+    ['What if no partner accepts?','Retry with a wider radius, raise the delivery fee, or ask the restaurant to hold, with a timeout that cancels and refunds.']],
+ m:['What is the cleanest way to send SMS, push and tracking updates on every status change?',['Observer listeners on the order','Calling each service inside every setter','A scheduled job that checks all orders'],'Listeners react to each change without coupling Order to them.']},
+'Shopping cart and coupons':{
+ x:'Requirements: add, remove and change item quantities, calculate the subtotal, apply coupons (percentage off, fixed amount, buy-one-get-one, category-specific), stack only allowed coupons, and compute tax and the final total. Entities: Cart, CartItem, Product, Coupon (a rule), PriceCalculator.',
+ c:`record CartItem(String sku, String category, long unitCents, int qty) { long total() { return unitCents * qty; } }
+
+interface Coupon { long discount(List<CartItem> items); boolean stackable(); }
+record PercentOff(int pct, long capCents) implements Coupon {
+  public long discount(List<CartItem> it) { long s = it.stream().mapToLong(CartItem::total).sum(); return Math.min(s * pct / 100, capCents); }
+  public boolean stackable() { return false; }
+}
+record CategoryOff(String category, long offCents) implements Coupon {
+  public long discount(List<CartItem> it) { return it.stream().anyMatch(i -> i.category().equals(category)) ? offCents : 0; }
+  public boolean stackable() { return true; }
+}
+
+class PriceCalculator {
+  long total(List<CartItem> items, List<Coupon> coupons) {
+    long subtotal = items.stream().mapToLong(CartItem::total).sum();
+    long off = coupons.stream().mapToLong(c -> c.discount(items)).sum();
+    return Math.max(0, subtotal - off);   // never below zero
+  }
+}`,
+ s:'Each coupon type is a Strategy behind one interface; a Decorator or Chain of Responsibility can apply them in order. Money stays in cents, and the total is clamped at zero.',
+ q:[['How do you decide which coupons can combine?','Mark each coupon stackable or exclusive, and pick the best valid combination; for few coupons, try combinations and keep the cheapest total.'],
+    ['How do you stop a coupon being used too many times?','Track redemptions per coupon and per user in the database with a unique constraint or an atomic counter, checked at order placement.'],
+    ['Where should the final price be calculated?','On the server at checkout, never trusting a total sent by the client.']],
+ m:['How do you add a new "buy 2 get 1 free" coupon cleanly?',['A new Coupon implementation','A new if-branch inside PriceCalculator','A new field on Product'],'Open/closed: add a class, keep the calculator unchanged.']},
+'Hotel management':{
+ x:'Requirements: search rooms by date range and type, book, check in and check out, cancel, handle overbooking risk, and charge by nights plus extras. The key logic is "is this room free for these dates". Entities: Hotel, Room, RoomType, Booking (from, to), Guest, Invoice, PricingStrategy.',
+ c:`record Booking(String id, String roomNo, LocalDate from, LocalDate to, String guest) {
+  boolean overlaps(LocalDate f, LocalDate t) { return from.isBefore(t) && f.isBefore(to); }   // [from, to)
+}
+
+class BookingService {
+  private final Map<String, List<Booking>> byRoom = new ConcurrentHashMap<>();
+  synchronized Optional<Booking> book(String roomNo, LocalDate f, LocalDate t, String guest) {
+    List<Booking> bs = byRoom.computeIfAbsent(roomNo, k -> new ArrayList<>());
+    if (bs.stream().anyMatch(b -> b.overlaps(f, t))) return Optional.empty();
+    Booking b = new Booking(UUID.randomUUID().toString(), roomNo, f, t, guest); bs.add(b); return Optional.of(b);
+  }
+}
+interface PricingStrategy { long price(RoomType type, LocalDate f, LocalDate t); }   // weekend or season rates`,
+ s:'The overlap check on half-open date ranges is the core. Strategy for seasonal pricing. In a database, an exclusion constraint or row lock on the room keeps bookings from overlapping.',
+ q:[['How do you check two date ranges overlap?','With half-open ranges [from, to): they overlap when a.from < b.to and b.from < a.to. Checkout day can then be the next guest\'s check-in day.'],
+    ['How do you prevent double booking in a database?','Lock the room row inside the transaction while checking, or use a Postgres exclusion constraint on (room, daterange).'],
+    ['How do you support "any room of type Deluxe"?','Book against the room type with a count of available rooms per night, and assign a specific room at check-in.']],
+ m:['Booking A is 1 to 3 Jan (checkout on the 3rd). Can booking B start on 3 Jan?',['Yes, with half-open ranges they do not overlap','No, they overlap on the 3rd','Only if it is the same guest'],'[1, 3) and [3, 5) share no night.']},
+'Inventory management':{
+ x:'Requirements: track stock per product per warehouse, reserve stock when an order is placed, deduct on shipment, release on cancel, alert at a low-stock threshold, and keep an audit trail of every change. Entities: Product, Warehouse, StockLevel (on hand, reserved), StockMovement (audit), Reservation, ReorderPolicy.',
+ c:`class StockLevel {
+  final String sku, warehouse; long onHand, reserved;
+  long available() { return onHand - reserved; }
+}
+
+class InventoryService {
+  // In SQL, reserving must be atomic:
+  //   UPDATE stock SET reserved = reserved + :q
+  //   WHERE sku = :sku AND warehouse = :w AND on_hand - reserved >= :q    -> 1 row updated = success
+  synchronized boolean reserve(StockLevel s, long qty, String orderId) {
+    if (s.available() < qty) return false;
+    s.reserved += qty; audit(s, "RESERVE", qty, orderId); checkReorder(s); return true;
+  }
+  synchronized void ship(StockLevel s, long qty, String orderId)    { s.reserved -= qty; s.onHand -= qty; audit(s, "SHIP", qty, orderId); }
+  synchronized void release(StockLevel s, long qty, String orderId) { s.reserved -= qty; audit(s, "RELEASE", qty, orderId); }
+  private void checkReorder(StockLevel s) { if (s.available() < policy.threshold(s.sku)) events.publish(new LowStock(s.sku, s.warehouse)); }
+}`,
+ s:'Separating on-hand from reserved stops overselling. Every change is an append-only StockMovement for auditing, and low-stock alerts are published as events.',
+ q:[['How do you prevent overselling during a flash sale?','An atomic conditional update (available >= qty), or a Redis counter decremented atomically for very hot items, then confirmed in the database.'],
+    ['Why keep an audit log of movements?','To explain every number, reconcile with physical counts, and rebuild stock levels if a bug corrupts them.'],
+    ['Reserved stock is never shipped because an order was abandoned. What now?','Give reservations an expiry and a job that releases expired ones, tied to the order\'s timeout.']],
+ m:['Why track reserved separately from on-hand?',['So paid-but-unshipped orders cannot be sold again','To make reports shorter','Because SQL needs it'],'Available = on hand minus reserved; that is what you can still sell.']}
+});
+// High-level designs without a design room: req, est, api, data, design, deep, trade, q
+const HLDL={
+'E-commerce checkout and orders':{req:'Customers check out a cart: validate prices and stock, take payment, create an order, and send a confirmation. Must never double-charge or oversell. About 10 million orders a day, peaks of 5,000 orders per second during sales.',est:'10M orders/day ≈ 115 per second on average, 5,000 at peak. An order is about 2 KB, so roughly 20 GB a day.',api:'POST /v1/checkout (Idempotency-Key header) → 201 with orderId. GET /v1/orders/{id}. Events: OrderPlaced, OrderPaid, OrderCancelled.',data:'Orders in a relational database (strong consistency for money), sharded by customer id. Inventory counts in their own service. An outbox table for events.',design:'API gateway → Checkout service → (1) Pricing, (2) Inventory reserve, (3) Payment authorise → write order and outbox in one transaction → Kafka → email, analytics, fulfilment.',deep:'Idempotency keys stop double charges on retries. A saga releases stock if payment fails. Hot items use a Redis stock counter during flash sales. Payment provider calls have timeouts and a circuit breaker.',trade:'Strong consistency for orders and payment, eventual consistency for emails, search and analytics. A saga instead of two-phase commit.',q:[['How do you handle a payment that times out but may have succeeded?','Use the payment provider\'s idempotency key and query its status before retrying; the order stays PENDING until confirmed.'],['How do you survive a 10× sale spike?','Queue checkout requests, scale stateless services out, pre-warm caches, and protect inventory with atomic counters.']]},
+'Inventory and warehouse system':{req:'Track stock for 10 million SKUs across 200 warehouses, reserve on order, deduct on shipment, show availability on product pages, and support transfers between warehouses.',est:'10M SKUs × 200 warehouses = up to 2 billion stock rows (most are zero, so store sparse). Availability reads are about 50,000 per second; writes about 2,000 per second.',api:'GET /v1/availability?sku=&zip=. POST /v1/reservations {orderId, items}. POST /v1/shipments. Events: StockChanged, LowStock.',data:'Stock levels in a sharded SQL or DynamoDB table keyed by (sku, warehouse). An append-only movements table for audit. A cached availability view per sku and region.',design:'Order service → Inventory service (reserve atomically) → Fulfilment picks a warehouse → shipment deducts stock → StockChanged events update the availability cache and search index.',deep:'Atomic conditional updates prevent overselling. Choose the warehouse by distance and stock. Reconcile with physical counts nightly. Hot SKUs get a Redis counter.',trade:'Product-page availability can be a few seconds stale (cached), but reservation must be exact.',q:[['How do you show stock for a customer\'s location quickly?','Precompute availability per sku per region from events and cache it; check exactly only at reservation.'],['How do you handle a warehouse that goes offline?','Mark it unavailable so new orders route elsewhere, and replay its queued updates when it reconnects.']]},
+'Payment system':{req:'Charge customers by card or wallet through external providers, refund, never double-charge, keep a full ledger, and reconcile with provider reports daily. About 1,000 payments per second at peak.',est:'1,000 TPS peak. Each payment writes about 3 ledger rows, so about 3,000 rows per second; 7 years of retention.',api:'POST /v1/payments (Idempotency-Key) → PENDING, then SUCCEEDED or FAILED by webhook. POST /v1/refunds. GET /v1/payments/{id}.',data:'A double-entry ledger in a relational database (every movement is a debit and a matching credit). A payments table with status and the provider reference. An idempotency table.',design:'Checkout → Payment service → Provider adapter (Stripe, Adyen) → provider webhook → update status → ledger entries → events. A daily reconciliation job compares the ledger with provider settlement files.',deep:'Idempotency on every hop, the state machine PENDING→SUCCEEDED/FAILED, retries with the provider\'s own idempotency key, webhook signature checks, and a ledger that is never updated, only appended.',trade:'Correctness over latency: synchronous writes, strong consistency, and asynchronous confirmation by webhook.',q:[['Why a double-entry ledger?','Every movement has two sides that must sum to zero, so errors are detectable and balances can always be rebuilt from history.'],['A webhook arrives twice. What happens?','The handler is idempotent on the provider event id, so the second one is ignored.']]},
+'Search autocomplete':{req:'Suggest the top 5 completions as the user types, under 100 ms, ranked by popularity, updated daily or hourly, for about 10 million searches a day.',est:'Each search sends about 6 keystroke requests, so 60M requests/day ≈ 700 per second, peaking near 5,000. Top phrases fit in memory per shard.',api:'GET /v1/suggest?q=lapt&limit=5 → ["laptop", "laptop bag", ...].',data:'A trie (or a prefix to top-K map) built offline from search logs; each node stores its top 5 completions. Served from memory and Redis, with a CDN for very common prefixes.',design:'Search logs → Kafka → batch job (Spark) counts phrases → builds trie snapshots → loaded by suggestion servers; client debounces keystrokes and caches responses.',deep:'Store top-K at every trie node so a lookup is O(prefix length). Shard by first letters. Filter offensive terms. Blend in trending terms from a short-window stream.',trade:'Slightly stale rankings (rebuilt hourly) in exchange for very fast reads.',q:[['Why store top-K at each node instead of searching the subtree?','Walking the subtree on each keystroke is slow; precomputed top-K makes every lookup instant.'],['How do you reduce request volume?','Debounce on the client (about 150 ms), cache prefix results in the browser and CDN, and stop after a few characters with no results.']]},
+'Web crawler':{req:'Crawl 1 billion pages a month, respect robots.txt and politeness per domain, avoid duplicates, re-crawl changed pages, and store content for indexing.',est:'1B pages/month ≈ 400 pages per second. At about 100 KB per page, that is roughly 100 TB a month of raw content.',api:'Internal: seed URLs in; crawled documents out to storage plus an event for the indexer.',data:'URL frontier in Kafka or queues (prioritised, per-host). Seen-URL set using a Bloom filter plus a key-value store. Page content in S3; metadata in a wide-column store.',design:'Frontier → fetcher workers (rate limited per host, DNS cache) → parser extracts links → dedupe (URL normalisation, content hash) → new URLs back to the frontier → content to S3 → indexer.',deep:'Politeness: one queue per host with delays. Duplicate content via hashes (SimHash for near-duplicates). Avoid traps such as infinite calendars with depth limits. Re-crawl priority based on change frequency.',trade:'A Bloom filter saves huge memory but gives rare false positives (a few pages skipped), which is acceptable.',q:[['How do you avoid hammering one website?','Group URLs by host into separate queues and enforce a minimum delay per host, plus the robots.txt crawl-delay.'],['How do you detect the same page at two URLs?','Normalise URLs (lowercase host, strip tracking parameters) and compare content hashes.']]},
+'Distributed key-value store':{req:'Get and put by key at very large scale, highly available, horizontally scalable, with tunable consistency, surviving node and data-centre failures. Similar to DynamoDB or Cassandra.',est:'100K reads and 50K writes per second, 10 TB of data, 3 replicas = 30 TB stored.',api:'put(key, value, consistency), get(key, consistency), delete(key).',data:'Keys spread with consistent hashing and virtual nodes. Each key stored on N=3 replicas. Writes go to a commit log, then a memtable, then sorted files (an LSM tree).',design:'Client → any node (coordinator) → hashes the key → sends to its 3 replicas → waits for W acks on write and R replies on read. Gossip shares membership; hinted handoff covers temporarily down nodes.',deep:'Quorums: R + W > N gives strong reads. Conflicts resolved by last-write-wins or vector clocks. Anti-entropy repair with Merkle trees. Compaction of LSM files.',trade:'CAP: during a network partition, choose availability (accept writes, reconcile later) or consistency (reject writes). Tunable per request.',q:[['Why consistent hashing?','Adding or removing a node moves only about 1/N of the keys, instead of reshuffling everything.'],['With N=3, what R and W give strong consistency?','Any R + W > 3, such as W=2 and R=2, so every read overlaps the latest write.']]},
+'Distributed message queue':{req:'Producers publish messages to topics; consumers read them in order per partition; messages are durable, replicated, replayable for 7 days, and throughput is high. Similar to Kafka.',est:'1 million messages per second at 1 KB = 1 GB/s in; 7 days of retention ≈ 600 TB with replication.',api:'produce(topic, key, value) → offset. consume(topic, group) → batch of messages. commit(group, partition, offset).',data:'Each topic is split into partitions; each partition is an append-only log of segment files on disk, replicated to followers. Consumer offsets stored in an internal topic.',design:'Producer → partition leader (picked by key hash) → leader appends and replicates to in-sync followers → ack → consumers in a group each own some partitions and pull in batches.',deep:'Sequential disk writes and zero-copy reads give high throughput. acks=all with min in-sync replicas for durability. Leader election on failure. Consumer rebalancing.',trade:'Ordering only within a partition, in exchange for horizontal scale.',q:[['Why is an append-only log fast?','Disks and the OS page cache are very fast for sequential writes and reads, and batches amortise overhead.'],['How do consumers scale?','Add consumers to the group, up to the number of partitions; each partition is read by one consumer in the group.']]},
+'File storage (S3 / Dropbox)':{req:'Users upload, download, share and sync files of up to 10 GB across devices, with versioning and very high durability. 50 million users.',est:'50M users × 10 GB average = 500 PB. Uploads of about 1,000 files per second.',api:'POST /v1/files/init → upload URLs per chunk. PUT the chunks directly to storage. POST /v1/files/complete. GET /v1/files/{id} → signed download URL. GET /v1/changes?cursor= for sync.',data:'File metadata (name, owner, version, chunk list) in a relational database. Chunks (about 4 MB, named by content hash) in object storage. A change log per user for sync.',design:'Client splits a file into chunks, hashes them, uploads only new chunks straight to object storage with pre-signed URLs, then commits the metadata; other devices pull the change log and download changed chunks.',deep:'Content-addressed chunks give deduplication and resumable uploads. Pre-signed URLs keep big files off app servers. Conflict copies when two devices edit offline. Durability by erasure coding across zones.',trade:'Metadata needs strong consistency; file chunks are immutable, which makes them easy to cache and replicate.',q:[['Why split files into chunks?','Resume failed uploads, upload in parallel, and sync only the changed chunks of a large file.'],['How do you handle two devices editing the same file offline?','Detect the version conflict on commit and keep both, naming one as a conflicted copy for the user to resolve.']]},
+'Ticket or hotel booking':{req:'Users search events or hotels, see availability, hold a seat or room for 10 minutes, pay, and get a confirmation. Popular events sell out in minutes with 100,000 people trying at once.',est:'Search 10,000 requests per second, bookings 1,000 per second at peak on hot events.',api:'GET /v1/events/{id}/seats. POST /v1/holds {seats} → holdId, expiry. POST /v1/bookings {holdId, payment}.',data:'Seat or room inventory per show or date in a relational database with conditional updates; holds with an expiry; search data in Elasticsearch and a cache.',design:'Search service (cached) for browsing → Booking service holds seats atomically → payment → confirm or release on expiry. A virtual waiting room in front of hot events.',deep:'Atomic holds (UPDATE ... WHERE status = FREE). Expiry with a TTL and a cleanup job. A waiting-room queue to admit users in batches. Idempotent payment and confirmation.',trade:'Exactness for holds and bookings; seat maps shown to browsers may be a few seconds stale.',q:[['How do you handle 100,000 users at sale start?','A virtual waiting room that admits users at a rate the booking service can handle, plus caching everything that is read-only.'],['How do you stop seats staying held forever?','Every hold has an expiry; expired holds count as free in the conditional update and are cleaned up in the background.']]},
+'Leaderboard and top-K':{req:'Show a live game leaderboard of the top 100 players and any player\'s own rank, for 50 million players, updated as scores change.',est:'Score updates about 20,000 per second; leaderboard reads about 50,000 per second.',api:'POST /v1/scores {playerId, delta}. GET /v1/leaderboard?top=100. GET /v1/leaderboard/rank/{playerId}.',data:'A Redis sorted set (ZSET): ZINCRBY to update, ZREVRANGE for the top 100, ZREVRANK for a player\'s rank, all O(log n). Durable scores in a database.',design:'Game servers → score service → Redis sorted set (sharded by region or season) → reads from Redis; periodic snapshots to the database for history.',deep:'For global ranks across shards, merge the top-K of each shard. For approximate ranks of the long tail, use score buckets. Use a new sorted set per season or day.',trade:'An exact rank for every player costs more; approximate ranks beyond the top 10,000 are usually fine.',q:[['Why a Redis sorted set?','It keeps members ordered by score with O(log n) updates and rank queries, exactly what a leaderboard needs.'],['How do you find the top 10 trending items from a huge stream?','A Count-Min Sketch to estimate counts plus a min-heap of size 10, over a sliding time window.']]},
+'Metrics and logging system':{req:'Collect metrics and logs from 10,000 services, store them, let engineers query and graph them in seconds, and fire alerts. Similar to Prometheus plus ELK or CloudWatch.',est:'10,000 services × 1,000 metrics each every 10 seconds = 1 million points per second. Logs about 5 TB a day.',api:'Agents push or are scraped. Query: GET /v1/query?metric=&from=&to=&step=. Alert rules evaluated continuously.',data:'Metrics in a time-series database (compressed, downsampled over time: 10 s for 15 days, 5 min for a year). Logs in an index like Elasticsearch, or in object storage with a lighter index.',design:'Agents → Kafka (buffer) → ingest workers → time-series store and log index → query service and dashboards → alert evaluator → paging.',deep:'High cardinality from labels like user id is the big cost risk. Downsampling and retention tiers. Alert on symptoms, with deduplication and grouping.',trade:'Older data is kept at lower resolution to save storage; ingest is buffered, so dashboards may lag a few seconds.',q:[['Why is high cardinality dangerous?','Each unique label combination is a new time series; a label like user id can create millions of series and crash the database.'],['Why put Kafka in front of storage?','It absorbs bursts and outages of the storage layer, so agents never drop data.']]},
+'Ad click aggregation':{req:'Count ad clicks per ad per minute for billing and dashboards, about 1 billion clicks a day, accurate enough to bill, with results within a minute, and filtering of fraud and duplicates.',est:'1B clicks/day ≈ 12,000 per second on average, 50,000 at peak. Each click event is about 200 bytes.',api:'Click redirect endpoint logs the event, then 302 to the advertiser. Query: GET /v1/ads/{id}/clicks?from=&to=&granularity=minute.',data:'Raw clicks in Kafka and object storage (for reprocessing). Aggregates per ad per minute in an OLAP store (ClickHouse or Druid) or a wide-column store.',design:'Click → Kafka → stream processor (Flink) dedupes by click id and aggregates in 1-minute tumbling windows → OLAP store → dashboards and billing; a nightly batch recompute reconciles.',deep:'Exactly-once counting with Flink checkpoints and idempotent sinks. Watermarks for late events. Deduplication by click id. Hot ads split by key salting.',trade:'Lambda-style design: fast streaming numbers for dashboards, a batch recompute as the billing source of truth.',q:[['How do you handle clicks that arrive late?','Use event time with watermarks and allow some lateness; very late events update the window or are fixed by the batch recompute.'],['How do you avoid counting a double-click twice?','Give each click a unique id at the edge and deduplicate in the stream within a time window.']]}
+};
+// Leadership Principles: x meaning, look what interviewers look for, story sample outline, q likely questions
+const LPL={
+'Customer Obsession':{x:'Start from what the customer needs and work backwards, even when it is harder for you.',look:'You found out what customers actually needed (data, feedback), and that changed what you built.',story:'S: Users were abandoning checkout. T: Find out why. A: I read support tickets and session data and found a confusing address form, then proposed and built a simpler one. R: Checkout completion rose 8%.',q:['Tell me about a time you went above and beyond for a customer.','Tell me about a time you had to balance customer needs against a deadline.','How do you know what your customers want?']},
+'Ownership':{x:'Act on behalf of the whole company, beyond your own task. Never say "that is not my job".',look:'You took responsibility for something outside your scope, or long-term quality, without being asked.',story:'S: A shared service had flaky alerts no one owned. T: It kept paging my team. A: I traced the cause, fixed the alert thresholds, wrote a runbook and got the owning team to adopt it. R: False pages dropped from 20 a week to 1.',q:['Tell me about a time you took on something outside your responsibilities.','Tell me about a time you made a long-term decision at a short-term cost.','Describe a project that failed. What was your role?']},
+'Invent and Simplify':{x:'Look for new ideas and ways to make things simpler; be willing to be misunderstood for a while.',look:'You replaced a complex process or system with something simpler, or tried a new approach.',story:'S: Deploys needed 12 manual steps and took 2 hours. A: I automated them into a pipeline with one approval. R: Deploys take 15 minutes and failed deploys fell 70%.',q:['Tell me about a time you simplified a complex process.','Tell me about your most innovative idea.','When did you challenge "the way we have always done it"?']},
+'Are Right, A Lot':{x:'Good judgement and instincts; seek different views and work to disprove your own beliefs.',look:'A decision with incomplete data where you checked your assumptions and were right, or changed your mind with evidence.',story:'S: The team wanted to add caching to fix slow pages. A: I profiled first, found an N+1 query was the real cause, and showed the data. R: Fixing the query cut latency 80% with no cache to maintain.',q:['Tell me about a time you made a decision without all the data.','Tell me about a time you were wrong.','How do you decide when to trust your gut?']},
+'Learn and Be Curious':{x:'Keep learning and getting better; explore new possibilities.',look:'You learned something new quickly and it made a difference to your work.',story:'S: Our team needed to move a service to Kafka and no one had used it. A: I studied it in two weeks, built a prototype and ran a team session. R: We migrated on schedule with no data loss.',q:['Tell me about something you learned recently that you applied at work.','How do you keep your skills current?','Tell me about a time curiosity led you to a better solution.']},
+'Hire and Develop the Best':{x:'Raise the bar with every hire and promotion; coach others and take developing people seriously.',look:'You mentored or helped someone grow, or improved how your team hires or onboards.',story:'S: A new teammate was struggling with our codebase. A: I set up weekly pairing and a starter-task list, and reviewed their PRs with explanations. R: They shipped their first feature in 3 weeks instead of the usual 6.',q:['Tell me about a time you mentored someone.','How have you helped your team get better?','Tell me about feedback you gave that changed someone\'s work.']},
+'Insist on the Highest Standards':{x:'Keep raising the bar; do not let defects pass, and fix problems so they stay fixed.',look:'You refused to ship something below standard, or raised the quality bar for the team.',story:'S: A release was ready but had no tests for a payment edge case. A: I pushed to delay one day, added the tests, and they caught a rounding bug. R: The bug would have mis-charged about 2% of orders.',q:['Tell me about a time you would not compromise on quality.','Tell me about a time you raised the bar for your team.','When have you been unsatisfied with something you shipped?']},
+'Think Big':{x:'Set a bold direction and inspire results; look around corners for ways to serve customers.',look:'You proposed something larger than the immediate ask, with a clear vision and plan.',story:'S: We kept fixing one report at a time. A: I proposed a self-service reporting layer, got buy-in with a prototype, and led the first phase. R: Report requests to engineering fell 60%.',q:['Tell me about your most ambitious project.','Tell me about a time you saw a bigger opportunity than the one asked for.','How did you get others to support a bold idea?']},
+'Bias for Action':{x:'Speed matters; many decisions can be reversed, so take calculated risks instead of over-studying.',look:'You acted quickly on a reversible decision with incomplete information, and managed the risk.',story:'S: A partner API started failing on a Friday evening. A: I shipped a feature-flagged fallback within an hour instead of waiting for Monday\'s meeting. R: No orders were lost over the weekend; we refined it on Monday.',q:['Tell me about a time you took a calculated risk.','Tell me about a time you had to decide quickly.','When did you act without waiting for approval?']},
+'Frugality':{x:'Do more with less; constraints breed resourcefulness and invention.',look:'You delivered the goal while cutting cost, time or headcount needed.',story:'S: Our cloud bill was growing 20% a month. A: I found idle instances and over-sized databases, right-sized them and added auto-scaling. R: Monthly cost dropped 35% with no performance loss.',q:['Tell me about a time you saved money or resources.','Tell me about a time you had to work with very limited resources.','How do you decide what not to build?']},
+'Earn Trust':{x:'Listen carefully, speak honestly, treat others with respect, and admit your own mistakes openly.',look:'You were open about a mistake, or rebuilt trust with someone through honesty and follow-through.',story:'S: I misread a requirement and my change broke a partner team\'s report. A: I told them right away, owned it, fixed it the same day, and added a contract test. R: They asked me to review their next integration.',q:['Tell me about a time you made a mistake. What did you do?','Tell me about a time you had to deliver bad news.','How do you build trust with a new team?']},
+'Dive Deep':{x:'Stay close to the details, check the data, and be sceptical when numbers and stories do not match.',look:'You dug into data, logs or code to find a root cause others had missed.',story:'S: Our dashboard said error rates were fine but customers complained. A: I dug into raw logs and found errors were miscounted as successes. R: Fixing the metric exposed a real bug affecting 3% of users, which we then fixed.',q:['Tell me about a time you used data to find the root cause of a problem.','Tell me about a time the numbers did not match what you expected.','Walk me through how you debugged a hard production issue.']},
+'Have Backbone; Disagree and Commit':{x:'Respectfully challenge decisions you disagree with, using data; once a decision is made, commit fully.',look:'You disagreed with someone more senior, with evidence, and then committed whatever the outcome.',story:'S: My lead wanted to rewrite a service from scratch. A: I showed data that an incremental refactor was lower risk. We chose the rewrite anyway, and I committed and led the migration testing. R: It shipped on time; my test plan caught 2 major issues.',q:['Tell me about a time you disagreed with your manager.','Tell me about a time you committed to a decision you disagreed with.','When did you push back on a deadline or design?']},
+'Deliver Results':{x:'Focus on the key inputs and deliver them with the right quality and on time, despite setbacks.',look:'You hit an important goal despite an obstacle, and you can show the result in numbers.',story:'S: A key engineer left 3 weeks before launch. A: I re-planned scope with the product manager, took over the riskiest piece, and cut a non-critical feature. R: We launched on the date with the core features and no major bugs.',q:['Tell me about a time you delivered under a tight deadline.','Tell me about a goal you did not meet. What happened?','How do you prioritise when everything is urgent?']},
+'Strive to be Earth\'s Best Employer':{x:'Work to make the workplace safer, more productive and more welcoming, and help people grow.',look:'You made your team\'s day-to-day work better: less toil, better on-call, a more inclusive or supportive environment.',story:'S: On-call was burning people out, with 30 pages a week. A: I led a cleanup of noisy alerts and wrote runbooks. R: Pages dropped to 5 a week and the team survey score for on-call went up.',q:['Tell me about a time you improved your team\'s working environment.','How have you supported a teammate who was struggling?','Tell me about a time you made work easier for others.']},
+'Success and Scale Bring Broad Responsibility':{x:'Think about the wider impact of your work on customers, communities and the world, and be careful with that responsibility.',look:'You considered security, privacy, accessibility or wider effects of a decision, not only the feature.',story:'S: A new feature logged full customer addresses. A: I flagged the privacy risk, masked the data in logs and added a check in code review. R: We avoided storing personal data we did not need, and the check is now standard.',q:['Tell me about a time you considered the wider impact of a technical decision.','Tell me about a time you protected customer data or privacy.','How do you think about the side effects of what you build?']}
+};
+
 // ===== 6-month day-by-day plan, study time, section results =====
 const PLAN_LEN=182;
 const HLD=['URL shortener','Rate limiter','Chat app','News feed','Notifications','Distributed cache','Video streaming','Ride sharing','E-commerce checkout and orders','Inventory and warehouse system','Payment system','Search autocomplete','Web crawler','Distributed key-value store','Distributed message queue','File storage (S3 / Dropbox)','Ticket or hotel booking','Leaderboard and top-K','Metrics and logging system','Ad click aggregation'];
 const LLD=['Parking lot','LRU cache','Elevator system','Vending machine','Library management','Splitwise (expense sharing)','Movie ticket booking','ATM','Rate limiter (classes)','Logger framework','Pub-sub / event bus','Snake and ladder or chess','Food delivery app','Shopping cart and coupons','Hotel management','Inventory management'];
-const JV=['Collections internals: HashMap, ConcurrentHashMap, TreeMap','Java 17/21: records, sealed classes, switch patterns, streams','Generics, equals/hashCode, immutability','JVM memory, garbage collectors, heap vs stack','Threads, ExecutorService, CompletableFuture','Locks, synchronized, volatile, deadlocks','SOLID and design patterns (strategy, factory, observer, builder)','Spring Boot: dependency injection, beans, profiles','REST API design: status codes, pagination, idempotency, versioning','Spring Data JPA, Hibernate, N+1 problem, transactions','SQL: joins, indexes, query plans, isolation levels','NoSQL: DynamoDB keys, partitions, when to choose it','Microservices: service discovery, circuit breaker, retries','Kafka / SQS: queues, ordering, exactly-once, DLQ','Caching: Redis, cache-aside, invalidation','Security: JWT, OAuth 2.0, Spring Security','Testing: JUnit 5, Mockito, integration tests','AWS core: EC2, S3, Lambda, DynamoDB, SQS, IAM','Docker, Kubernetes basics, CI/CD pipelines','Observability: logs, metrics, tracing, alarms','Front end for full stack: Angular or React basics, state, HTTP','Performance: profiling, latency, thread dumps','Your resume projects: 2-minute story for each, with numbers','AI-assisted debugging: read failing tests, fix fast, explain']; 
+const JV=["Collections internals: HashMap, ConcurrentHashMap, TreeMap", "Java 17/21: records, sealed classes, switch patterns, streams", "Generics, equals/hashCode, immutability", "JVM memory, garbage collectors, heap vs stack", "Threads, ExecutorService, CompletableFuture", "Locks, synchronized, volatile, deadlocks", "SOLID and design patterns (strategy, factory, observer, builder)", "Spring Boot: dependency injection, beans, profiles", "Spring Boot internals: auto-configuration, starters, Actuator, profiles", "REST API design: status codes, pagination, idempotency, versioning", "Spring Data JPA, Hibernate, N+1 problem, transactions", "@Transactional deep dive: propagation, isolation, pitfalls", "SQL: joins, indexes, query plans, isolation levels", "Connection and thread pools: HikariCP, @Async, virtual threads (Java 21)", "NoSQL: DynamoDB keys, partitions, when to choose it", "Microservices: service discovery, circuit breaker, retries", "Resilience in practice: timeouts, bulkheads, rate limits (Resilience4j)", "API gateway and service-to-service security", "Kafka / SQS: queues, ordering, exactly-once, DLQ", "Event-driven design: Kafka consumer groups, idempotent consumers, schema changes", "Distributed transactions: saga and outbox patterns", "Caching: Redis, cache-aside, invalidation", "Security: JWT, OAuth 2.0, Spring Security", "Testing: JUnit 5, Mockito, integration tests", "AWS core: EC2, S3, Lambda, DynamoDB, SQS, IAM", "Docker, Kubernetes basics, CI/CD pipelines", "Database migrations and zero-downtime releases (Flyway, blue/green, canary, feature flags)", "Observability: logs, metrics, tracing, alarms", "Production incidents: debugging live issues, rollback, postmortems", "Performance: profiling, latency, thread dumps", "Front end for full stack: Angular or React basics, state, HTTP", "Your resume projects: 2-minute story for each, with numbers", "AI-assisted debugging: read failing tests, fix fast, explain"]; 
 const LPS=['Customer Obsession','Ownership','Invent and Simplify','Are Right, A Lot','Learn and Be Curious','Hire and Develop the Best','Insist on the Highest Standards','Think Big','Bias for Action','Frugality','Earn Trust','Dive Deep','Have Backbone; Disagree and Commit','Deliver Results','Strive to be Earth\'s Best Employer','Success and Scale Bring Broad Responsibility'];
 const PY_DSA=[['Arrays & Hashing',5],['Two Pointers',3],['Sliding Window',3],['Stack',3],['Binary Search',3],['Linked List',3],['Trees',4]];
 const DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -883,6 +1962,7 @@ function buildPlan(track,start,len,dateFn,ck){
         add(false,'dsa','Solve 1 DSA problem from your weakest pattern',20,{n:1});
       }else if(w===5){
         if(lli<LLD.length){const t=LLD[lli++];add(true,'lld',`Low-level design: ${t} (classes, interfaces, patterns, then code the core)`,50,{topic:t})}
+        else if(jvi<JV.length){const t=JV[jvi++];add(true,'jv',`Java / full-stack topic: ${t}`,50,{topic:t})}
         else add(true,'oa','Timed OA practice: 2 problems in 90 minutes, plus 1 AI-assisted debugging task',60);
         add(false,'lp',`Leadership Principle story: ${lpNext()}`,10);
       }else if(w===6){
@@ -966,13 +2046,29 @@ function taskBtn(day,t){
   if(MANUAL[k])return `${open('Open')}${cur?`<button class="x" data-ptask="${t.id}" aria-pressed="${done}" style="white-space:nowrap">${done?'Undo':'Mark done'}</button>`:''}`;
   return open(done?'Review':cur?'Start':'Preview');
 }
+function lessonHtml(t){
+  const key=(t.topic||'').replace(/ \(deep dive\)$/,''),L=LEARN[key],H=HLDL[key],P=LPL[key];
+  const qa=qs=>qs.map(([q,a])=>`<details class="pat" style="margin-top:8px"><summary><b>${esc(q)}</b></summary><p style="margin:8px 0 0">${esc(a)}</p></details>`).join('');
+  if(L){S.lq=S.lq||{};const st=S.lq[key],opts=seeded(key,L.m[1]),right=L.m[1][0];
+    return `<h3 style="margin:14px 0 6px">${t.kind==='lld'?'Requirements and entities':'Explained simply'}</h3><p style="margin:0">${esc(L.x)}</p>
+    <h3 style="margin:16px 0 6px">${t.kind==='lld'?'Class design in Java':'Example in Java'}</h3><div class="pat" style="font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-x:auto;white-space:pre;padding:12px">${esc(L.c)}</div>
+    <h3 style="margin:16px 0 6px">${t.kind==='lld'?'Patterns and why':'Where it fits in a real project'}</h3><p style="margin:0">${esc(L.s)}</p>
+    <h3 style="margin:16px 0 6px">Quick check</h3><p style="margin:0 0 6px"><b>${esc(L.m[0])}</b></p>
+    ${opts.map((o,i)=>{const cls=!st?'':o===right?' ok':i===st.p?' bad':'';return `<button class="opt${cls}" data-lq="${i}" data-lk="${esc(key)}" ${st?'aria-disabled="true"':''}>${esc(o)}${st&&o===right?'  ✓':st&&i===st.p&&o!==right?'  ✗':''}</button>`}).join('')}
+    ${st?`<div class="pat" aria-live="polite"><b>${st.ok?'Correct.':'Not quite. Answer: '+esc(right)}</b><br>${esc(L.m[2])}</div><p style="margin:6px 0 0"><button class="x" data-lqretry="${esc(key)}">Try again</button></p>`:''}
+    <h3 style="margin:16px 0 6px">Interview questions</h3><p class="mut" style="margin:0">Answer out loud first, then tap to check.</p>${qa(L.q)}`}
+  if(H)return [['Requirements and scale',H.req],['Back-of-the-envelope numbers',H.est],['API',H.api],['Data model',H.data],['High-level design',H.design],['Deep dives',H.deep],['Trade-offs',H.trade]].map(([h,b])=>`<h3 style="margin:14px 0 6px">${h}</h3><p style="margin:0">${esc(b)}</p>`).join('')+`<h3 style="margin:16px 0 6px">Follow-up questions</h3>${qa(H.q)}`;
+  if(P)return `<h3 style="margin:14px 0 6px">What it means</h3><p style="margin:0">${esc(P.x)}</p><h3 style="margin:14px 0 6px">What interviewers look for</h3><p style="margin:0">${esc(P.look)}</p><h3 style="margin:14px 0 6px">Example story outline (STAR)</h3><p style="margin:0">${esc(P.story)}</p><p class="mut" style="margin:6px 0 0">Replace this with a true story from your own work, with real numbers.</p><h3 style="margin:14px 0 6px">Questions you may get</h3><ul style="margin:0;padding-left:20px">${P.q.map(q=>`<li style="margin:4px 0">${esc(q)}</li>`).join('')}</ul>`;
+  return '';
+}
 function renderPtask(el){
   const day=planDays()[sheet.day],t=day&&day.tasks.find(x=>x.id===sheet.id);if(!t){closeSheet();return}
   const cur=day.i===planP().day,done=taskDone(day,t),g=t.kind==='hld'?SDSTEPS:GUIDE[t.kind];
   el.innerHTML=`<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(t.text)}">
    <div class="top"><div><p class="mut" style="margin:0">Day ${day.i+1} · ${esc(prettyD(day.d))} · ${esc(TKLAB[t.kind]||'Task')} · ${t.mins} min</p><h2>${esc(t.topic||t.text)}</h2></div><button data-close="1">Close</button></div>
    ${t.topic?`<p style="margin:12px 0">${esc(t.text)}</p>`:''}
-   ${g?`<h3 style="margin:14px 0 6px">How to do it</h3><ol style="margin:0;padding-left:20px">${g.map(x=>`<li style="margin:6px 0">${esc(x)}</li>`).join('')}</ol>`:''}
+   ${lessonHtml(t)}
+   ${g?`<h3 style="margin:14px 0 6px">${lessonHtml(t)?'Your practice steps':'How to do it'}</h3><ol style="margin:0;padding-left:20px">${g.map(x=>`<li style="margin:6px 0">${esc(x)}</li>`).join('')}</ol>`:''}
    <div class="row" style="margin-top:16px">${cur?`<button class="pri" data-ptask="${t.id}" data-fromsheet="1" aria-pressed="${done}">${done?'Undo done':'Mark done'}</button>`:`<span class="mut">${day.i<planP().day?'This day is finished.':'You can read ahead. Marking done unlocks on Day '+(day.i+1)+'.'}</span>`}
    ${t.kind==='hld'&&SD.some(x=>x[0]===t.topic)?`<button data-open="sd" data-topic="${esc(t.topic)}">Open the design room</button>`:''}</div>
    <p class="mut" style="margin:12px 0 0">${done?'✓ Done.':'Not done yet.'}</p></div>`;
@@ -1829,6 +2925,8 @@ document.addEventListener('click',async e=>{
     persist();if(b.dataset.fromsheet&&sheet&&sheet.t==='ptask')renderSheet();return}
   if(b.dataset.plansel!==undefined){planSel=+b.dataset.plansel;if(planSel===planP().day)planSel=null;render();const el=document.getElementById('plan');if(el&&el.scrollIntoView&&b.closest('details'))el.scrollIntoView();return}
   if(b.dataset.planweek){const L=planLen(),cur=planSel!=null?planSel:planP().day;planSel=Math.max(0,Math.min(L-1,Math.floor(cur/7)*7+7*(+b.dataset.planweek)));if(planSel===planP().day)planSel=null;render();return}
+  if(b.dataset.lq!==undefined&&b.dataset.lk){const k=b.dataset.lk,L=LEARN[k];S.lq=S.lq||{};if(L&&!S.lq[k]){const opts=seeded(k,L.m[1]),i=+b.dataset.lq;S.lq[k]={p:i,ok:opts[i]===L.m[1][0]};persist();renderSheet()}return}
+  if(b.dataset.lqretry){if(S.lq)delete S.lq[b.dataset.lqretry];persist();renderSheet();return}
   if(b.dataset.ptopen){const [d,id]=b.dataset.ptopen.split('|');sheet={t:'ptask',day:+d,id};renderSheet();return}
   if(b.dataset.restday){const P=planP();P.rest=P.rest||{};const t=today();if(P.rest[t])delete P.rest[t];else P.rest[t]=1;persist();return}
   if(b.dataset.planlen){const P=planP();P.len=+b.dataset.planlen;planCache=null;planSel=null;persist();return}
