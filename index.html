@@ -24,6 +24,7 @@ h2{font-size:22px;margin:0 0 4px}
 .hero{background:var(--g);color:#fff}
 .hero .mut{color:#d9f7e8}
 #greet .mut{color:var(--mut)}
+button[aria-pressed="true"]{border-color:var(--gold,var(--g));background:color-mix(in srgb,var(--gold,var(--g)) 20%,transparent);font-weight:600}
 .top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
 .save{font-size:13px;color:#d9f7e8}
 .fig{position:relative;height:clamp(170px,26vw,240px);margin:14px 0 8px}
@@ -532,7 +533,7 @@ function pyMain(k){
     <div class="row"><button class="pri" data-pyc="${nx.key}">${started?'Continue':'Start'}: ${esc(PYC[nx.si].title)} · ${esc(nx.t)}</button>
     <button data-round="1" ${roundDone()?'class="x"':''}>${roundDone()?'✓ Today\'s interview round done':'Today\'s interview round (5)'}</button></div>
     ${PYC.map((s,si)=>{const dn=s.subs.filter((u,ui)=>d[s.id+'.'+ui]).length,open=si===nx.si;return `<details class="pat" style="margin-top:10px" ${open?'open':''}><summary><b>${si+1}. ${esc(s.title)}</b> <span class="mut">· ${dn}/${s.subs.length}${dn===s.subs.length?' ✓':''}</span></summary>
-      <p class="mut" style="margin:6px 0">${esc(s.why)}</p><ul class="plain">${s.subs.map((u,ui)=>{const key=s.id+'.'+ui;return `<li style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span>${d[key]?'✓ ':''}${si+1}.${ui+1} ${esc(u.t)}</span><button class="x" data-pyc="${key}" aria-label="Open ${esc(u.t)}">${d[key]?'Review':'Open'}</button></li>`}).join('')}</ul>
+      <p class="mut" style="margin:6px 0">${esc(s.why)}</p><ul class="plain">${s.subs.map((u,ui)=>{const key=s.id+'.'+ui;return `<li style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span>${d[key]?'✓ ':''}${si+1}.${ui+1} ${esc(u.t)}${planDayOf(key)?` <span class="mut">· Day ${planDayOf(key)}</span>`:''}</span><button class="x" data-pyc="${key}" aria-label="Open ${esc(u.t)}">${d[key]?'Review':'Open'}</button></li>`}).join('')}</ul>
       <div class="row" style="margin-top:8px"><button data-qz="py" data-g="${esc(s.title)}">Section quiz (${s.subs.length})${bestOf('py|'+s.title)}</button></div></details>`}).join('')}
     <div class="row" style="margin-top:14px"><button data-qz="py" data-g="Interview questions">Interview questions (${PY_IVQ.length})${bestOf('py|Interview questions')}</button><button data-qz="py" data-g="Mixed">Mixed Python test (15)${bestOf('py|Mixed')}</button></div>
     <h2 style="margin-top:18px">Final project: daily report bot</h2><p class="mut">Do this after section 6. It is the project to show in interviews.</p><ol style="margin:8px 0 0;padding-left:20px">${PY_PROJECT.map(s=>`<li style="margin:6px 0">${esc(s)}</li>`).join('')}</ol>
@@ -928,20 +929,47 @@ function syncPlan(){
 }
 const mandDone=day=>day.tasks.filter(t=>t.mand).every(t=>taskDone(day,t));
 function weakSection(){const st=secStats().filter(s=>s.done>0);st.sort((a,b)=>(a.score==null?101:a.score)-(b.score==null?101:b.score));return st[0]?st[0].n:PYC[0].title}
+const GUIDE={
+  jv:['Explain it in 2 minutes, as if to an interviewer','Write a small Java example and run it','Answer 2 common interview questions on it','Add one line on where you used it at work'],
+  lld:['List the requirements and the core entities','Draw the classes, interfaces and relationships','Pick patterns (strategy, factory, observer, state) and say why','Code the core classes in Java','Handle 2 changes an interviewer might add'],
+  hld:null,
+  lp:['Pick a real story from your own work','Situation and task in 2 sentences','Your actions, saying "I", not "we"','The result, with a number','One follow-up: what would you do differently?'],
+  oa:['Set a 90-minute timer','Solve 2 problems without any help','Test edge cases before you submit','Write the time and space cost of each'],
+  mock:['Book a friend, or record yourself','45 minutes of coding or design, out loud','Write down 3 things to improve and add them to next week'],
+  proj:['Do the step','Commit it to GitHub with a clear message','Write 2 lines you could say about it in an interview'],
+  app:['Pick roles that match your experience','Tailor the top 3 resume bullets to the job','Ask one person for a referral'],
+  iv:['Read the interview post','Answer each question out loud','Note anything you could not answer'],
+  manual:null
+};
+const TKLAB={pyc:'Python topic',round:'Interview round',dsa:'DSA',en:'English',sd:'High-level design',hld:'High-level design',lld:'Low-level design',jv:'Java / full-stack',lp:'Leadership Principle',oa:'Timed OA',mock:'Mock interview',app:'Applications',iv:'Real interview',proj:'Project',quiz:'Test',wtest:'Weekly test',weak:'Revision',manual:'Practice'};
 function taskBtn(day,t){
-  const cur=day.i===planP().day,done=taskDone(day,t);
-  if(!cur)return '';
-  if(MANUAL[t.kind])return `<button class="x" data-ptask="${t.id}" aria-pressed="${done}">${done?'Undo':'Mark done'}</button>`;
-  if(done)return '';
-  if(t.kind==='pyc')return `<button class="x" data-pyc="${t.key}">Open</button>`;
-  if(t.kind==='round')return `<button class="x" data-round="1">Start</button>`;
-  if(t.kind==='dsa')return `<button class="x" data-open="dsa" data-topic="${esc(t.topic||'Arrays & Hashing')}">Open</button>`;
-  if(t.kind==='sd')return `<button class="x" data-open="sd" data-topic="${esc(t.topic)}">Open</button>`;
-  if(t.kind==='en')return `<a class="navl" href="#languages">Open</a>`;
-  if(t.kind==='wtest')return `<button class="x" data-wtest="${day.i}">Start</button>`;
-  if(t.kind==='quiz')return t.qkey==='pattern'?'<button class="x" data-pt="1">Start</button>':`<button class="x" data-qz="${t.qz}" data-g="${esc(t.g)}">Start</button>`;
-  if(t.kind==='weak'){const w=weakSection();return `<button class="x" data-qz="py" data-g="${esc(w)}">${esc(w)} quiz</button>`}
-  return '';
+  const cur=day.i===planP().day,done=taskDone(day,t),k=t.kind;
+  const open=lab=>{
+    if(k==='pyc')return `<button class="x" data-pyc="${t.key}">${lab}</button>`;
+    if(k==='round')return cur?`<button class="x" data-round="1">${lab}</button>`:'';
+    if(k==='dsa')return `<button class="x" data-open="dsa" data-topic="${esc(t.topic||'Arrays & Hashing')}">${lab}</button>`;
+    if(k==='sd')return `<button class="x" data-open="sd" data-topic="${esc(t.topic)}">${lab}</button>`;
+    if(k==='en')return `<a class="navl" href="#languages">${lab}</a>`;
+    if(k==='wtest')return `<button class="x" data-wtest="${day.i}">${lab}</button>`;
+    if(k==='quiz')return t.qkey==='pattern'?`<button class="x" data-pt="1">${lab}</button>`:`<button class="x" data-qz="${t.qz}" data-g="${esc(t.g)}">${lab}</button>`;
+    if(k==='weak'){const w=weakSection();return `<button class="x" data-qz="py" data-g="${esc(w)}">${esc(w)} quiz</button>`}
+    if(k in GUIDE&&GUIDE[k]!==undefined&&(GUIDE[k]||k==='hld'))return `<button class="x" data-ptopen="${day.i}|${t.id}">${lab}</button>`;
+    return '';
+  };
+  if(MANUAL[k])return `${open('Open')}${cur?`<button class="x" data-ptask="${t.id}" aria-pressed="${done}" style="white-space:nowrap">${done?'Undo':'Mark done'}</button>`:''}`;
+  return open(done?'Review':cur?'Start':'Preview');
+}
+function renderPtask(el){
+  const day=planDays()[sheet.day],t=day&&day.tasks.find(x=>x.id===sheet.id);if(!t){closeSheet();return}
+  const cur=day.i===planP().day,done=taskDone(day,t),g=t.kind==='hld'?SDSTEPS:GUIDE[t.kind];
+  el.innerHTML=`<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(t.text)}">
+   <div class="top"><div><p class="mut" style="margin:0">Day ${day.i+1} · ${esc(prettyD(day.d))} · ${esc(TKLAB[t.kind]||'Task')} · ${t.mins} min</p><h2>${esc(t.topic||t.text)}</h2></div><button data-close="1">Close</button></div>
+   ${t.topic?`<p style="margin:12px 0">${esc(t.text)}</p>`:''}
+   ${g?`<h3 style="margin:14px 0 6px">How to do it</h3><ol style="margin:0;padding-left:20px">${g.map(x=>`<li style="margin:6px 0">${esc(x)}</li>`).join('')}</ol>`:''}
+   <div class="row" style="margin-top:16px">${cur?`<button class="pri" data-ptask="${t.id}" data-fromsheet="1" aria-pressed="${done}">${done?'Undo done':'Mark done'}</button>`:`<span class="mut">${day.i<planP().day?'This day is finished.':'You can read ahead. Marking done unlocks on Day '+(day.i+1)+'.'}</span>`}
+   ${t.kind==='hld'&&SD.some(x=>x[0]===t.topic)?`<button data-open="sd" data-topic="${esc(t.topic)}">Open the design room</button>`:''}</div>
+   <p class="mut" style="margin:12px 0 0">${done?'✓ Done.':'Not done yet.'}</p></div>`;
+  el.hidden=false;
 }
 function weekQs(keys){
   const us=keys.map(k=>PYC_ALL.find(u=>u.key===k)).filter(Boolean);
@@ -949,23 +977,29 @@ function weekQs(keys){
     .concat(seeded(keys.join(','),PY_IVQ).slice(0,4).map(([q,o,why])=>({q,o,why,code:''})));
   return shuffle(pool).map(x=>({q:x.q,opts:shuffle(x.o),a:x.o[0],why:x.why,code:x.code}));
 }
+let planSel=null;
 function planCard(){
-  const P=planP(),L=planLen(),days=planDays(),day=days[Math.min(P.day,days.length-1)],fin=P.day>=L;
+  const P=planP(),L=planLen(),days=planDays(),curDay=days[Math.min(P.day,days.length-1)],fin=P.day>=L;
+  if(planSel!=null&&(planSel<0||planSel>=days.length))planSel=null;
+  const day=planSel!=null?days[planSel]:curDay,viewing=day.i!==curDay.i;
+  const w0=Math.floor(day.i/7)*7,strip=days.slice(w0,w0+7).map(x=>{const st=P.hist[x.i]?'✓':x.i===P.day?'▶':x.i<P.day?'·':'';return `<button class="x" data-plansel="${x.i}" aria-pressed="${x.i===day.i}" style="flex:1 1 0;min-width:0;display:grid;gap:2px;padding:6px 2px;${x.i===day.i?'border-color:var(--gold,var(--g));':''}"><span style="font-size:12px" class="mut">${DOW[x.w]}</span><b style="font-size:14px">${x.i+1}</b><span style="font-size:12px">${st||'&nbsp;'}</span></button>`}).join('');
   const cal=daysBetween(P.start,today()),behind=cal-P.day;
   const mins=Math.floor(((S.time||{})[today()]||{t:0}).t/60),tg=targetMin(today());
   const status=fin?'Plan complete. Well done.':behind>0?`${behind} day${behind===1?'':'s'} behind schedule`:behind<0?`${-behind} day${behind===-1?'':'s'} ahead`:'On schedule';
-  const ok=!fin&&mandDone(day);
-  const list=fin?'':day.tasks.map(t=>{const dn=taskDone(day,t);return `<li style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span>${dn?'✓ ':'○ '}${t.mand?'<b>Required:</b> ':''}${esc(t.text)} <span class="mut">· ${t.mins} min</span></span>${taskBtn(day,t)}</li>`}).join('');
+  const ok=!fin&&mandDone(curDay);
+  const list=fin?'':day.tasks.map(t=>{const dn=taskDone(day,t);return `<li style="display:flex;justify-content:space-between;gap:8px 10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 240px">${dn?'✓ ':'○ '}${t.mand?'<b>Required:</b> ':''}${esc(t.text)} <span class="mut">· ${t.mins} min</span></span><span style="display:flex;gap:6px;margin-left:auto;flex:0 0 auto">${taskBtn(day,t)}</span></li>`}).join('');
   const weeks=[];for(let w=0;w<Math.ceil(L/7);w++)weeks.push(days.slice(w*7,w*7+7));
-  const full=weeks.map((wd,w)=>{const curW=Math.floor(P.day/7)===w;return `<details ${curW?'open':''} style="margin-top:6px"><summary><b>Week ${w+1}</b> <span class="mut">· ${esc(wd[0].phase)} · ${esc(prettyD(wd[0].d))}</span></summary><ul class="plain">${wd.map(x=>{const m=x.tasks.find(t=>t.mand);const st=P.hist[x.i]?'✓':x.i===P.day?'▶':'·';return `<li><span>${st} Day ${x.i+1} · ${esc(prettyD(x.d))} · ${x.target} min</span><span class="mut" style="text-align:right">${esc(m?m.text:'')}</span></li>`}).join('')}</ul></details>`}).join('');
+  const full=weeks.map((wd,w)=>{const curW=Math.floor(P.day/7)===w;return `<details ${curW?'open':''} style="margin-top:6px"><summary><b>Week ${w+1}</b> <span class="mut">· ${esc(wd[0].phase)} · ${esc(prettyD(wd[0].d))}</span></summary><ul class="plain">${wd.map(x=>{const m=x.tasks.find(t=>t.mand);const st=P.hist[x.i]?'✓':x.i===P.day?'▶':'·';return `<li><button class="x" data-plansel="${x.i}" style="width:100%;display:flex;justify-content:space-between;gap:10px;text-align:left;min-height:40px"><span>${st} Day ${x.i+1} · ${esc(prettyD(x.d))} · ${x.target} min</span><span class="mut" style="text-align:right">${esc(m?m.text:'')}</span></button></li>`}).join('')}</ul></details>`}).join('');
   return `<div class="card" id="plan"><h2>Today's plan</h2>
     ${S.track==='java'?`<div class="row" style="margin:4px 0 10px" role="group" aria-label="Plan length"><span class="mut">Amazon SDE 2/3 plan:</span><button class="x" data-planlen="182" aria-pressed="${L===182}">6 months</button><button class="x" data-planlen="243" aria-pressed="${L===243}">8 months</button><button class="x" data-planlen="365" aria-pressed="${L===365}">12 months</button></div>`:''}
-    <p class="mut" style="margin:0">${fin?`All ${L} days done.`:`Day ${day.i+1} of ${L} · ${esc(prettyD(day.d))} · ${esc(day.phase)} · ${status}`}</p>
+    <p class="mut" style="margin:0">${fin?`All ${L} days done.`:`Day ${curDay.i+1} of ${L} · ${esc(prettyD(curDay.d))} · ${esc(curDay.phase)} · ${status}`}</p>
+    <div class="row" style="margin:10px 0 0;gap:4px;align-items:stretch;flex-wrap:nowrap" role="group" aria-label="Week ${Math.floor(day.i/7)+1}"><button class="x" data-planweek="-1" style="min-width:30px;padding:4px" aria-label="Previous week" ${w0===0?'disabled':''}>‹</button>${strip}<button class="x" data-planweek="1" style="min-width:30px;padding:4px" aria-label="Next week" ${w0+7>=L?'disabled':''}>›</button></div>
+    <p class="mut" style="margin:6px 0 0">Week ${Math.floor(day.i/7)+1} · ${esc(day.phase)}${viewing?` · viewing Day ${day.i+1} (${esc(prettyD(day.d))}) · <button class="x" data-plansel="${curDay.i}" style="min-height:30px;padding:2px 10px">Back to today</button>`:''}</p>
     ${fin?'':`<p style="margin:6px 0 0"><b>${L-P.day} days to go</b> <span class="mut">· target finish ${esc(prettyD(shift(P.start,L-1)))}${behind>0?' · at this pace '+esc(prettyD(shift(today(),L-P.day-1))):''}</span></p>`}
     <div class="wk" style="margin-top:10px"><span>Study time today</span><b><span id="tmToday">${mins}</span> / ${tg} min</b></div><div class="bar"><i id="tmBar" style="width:${Math.min(100,mins/tg*100)}%"></i></div>
     <p class="mut" style="margin:6px 0 0">Target: at least 1 hour on weekdays, 3 hours on Saturday and 3 hours on Sunday (revision day). Time counts while this page is open and you are active.</p>
     ${fin?'':`<ul class="plain" style="margin-top:10px">${list}</ul>
-    <div class="row" style="margin-top:10px"><button class="pri" data-plannext="1" ${ok?'':'disabled aria-disabled="true"'}>Go to day ${day.i+2}</button><span class="mut">${ok?'Required task done. You can move on.':'Finish the required task to unlock the next day.'}</span></div>`}
+    <div class="row" style="margin-top:10px"><button class="pri" data-plannext="1" ${ok?'':'disabled aria-disabled="true"'}>Go to day ${curDay.i+2}</button><span class="mut">${ok?'Required task done. You can move on.':'Finish the required task to unlock the next day.'}</span></div>`}
     <details class="pat" style="margin-top:12px"><summary><b>Full ${L===365?'12':L===243?'8':'6'}-month plan (${Math.ceil(L/7)} weeks)</b></summary>${full}</details>
   </div>`;
 }
@@ -1003,11 +1037,13 @@ function dsaStats(){
 const FLAGC={'Needs improvement':'var(--hot)','Too little time':'var(--hot)','Strong':'var(--ok,var(--g))','Done':'var(--ok,var(--g))'};
 function secCard(){
   const py=S.track==='python',st=py?secStats():dsaStats();
-  const rows=st.map(s=>`<li style="display:block"><div class="row" style="justify-content:space-between"><b>${esc(s.n)}</b><span style="color:${FLAGC[s.flag]||'inherit'}">${esc(s.flag)}</span></div><span class="mut">${s.done}/${s.tot} ${py?'topics':'problems'}${py?` · checks ${s.check==null?'–':s.check+'%'} · section test ${s.test==null?'not taken':s.test+'%'+(s.best!=null&&s.best!==s.test?' (best '+s.best+'%)':'')}`:''} · ${s.mins} min</span></li>`).join('');
+  const go=s=>{if(py){const si=PYC.findIndex(x=>x.title===s.n),u=PYC_ALL.find(x=>x.si===si&&!(S.pyc||{})[x.key])||PYC_ALL.find(x=>x.si===si);return u?`<button class="x" data-pyc="${u.key}" style="min-height:30px;padding:2px 10px">${s.done?'Continue':'Start'}</button>`:''}return `<button class="x" data-open="dsa" data-topic="${esc(s.n)}" style="min-height:30px;padding:2px 10px">Practise</button>`};
+  const rows=st.map(s=>`<li style="display:block"><div class="row" style="justify-content:space-between"><b>${esc(s.n)} ${go(s)}</b><span style="color:${FLAGC[s.flag]||'inherit'}">${esc(s.flag)}</span></div><span class="mut">${s.done}/${s.tot} ${py?'topics':'problems'}${py?` · checks ${s.check==null?'–':s.check+'%'} · section test ${s.test==null?'not taken':s.test+'%'+(s.best!=null&&s.best!==s.test?' (best '+s.best+'%)':'')}`:''} · ${s.mins} min</span></li>`).join('');
   const help=py?'A score under 70% means review the section and retake its quiz. "Too little time" means topics were finished faster than 8 minutes each.':'"Too little time" means problems were logged faster than 10 minutes each.';
   const amz=py?'':`<h3 style="margin:6px 0 4px">Amazon loop readiness</h3><ul class="plain" style="margin-bottom:12px">${amazonStats().map(a=>`<li style="display:block"><div class="row" style="justify-content:space-between"><b>${esc(a.n)}</b><span style="color:${FLAGC[a.flag]||'inherit'}">${a.done} / ${a.tot}</span></div><div class="bar" style="margin:4px 0 2px"><i style="width:${Math.round(a.done/a.tot*100)}%"></i></div></li>`).join('')}</ul><h3 style="margin:6px 0 4px">DSA patterns</h3>`;
   return `<div class="card" id="sections"><h2>${py?'Section results':'Your Amazon SDE 2/3 results'}</h2>${amz}<p class="mut">${esc(help)}</p><ul class="plain">${rows}</ul></div>`;
 }
+function planDayOf(key){try{const d=planDays().find(x=>x.tasks.some(t=>t.key===key));return d?d.i+1:0}catch(e){return 0}}
 function pyDsaCard(tile){
   return `<div class="card"><h2>DSA for Python interviews</h2><p class="mut">Service companies ask 1 or 2 easy-to-medium problems in Python. These 7 patterns cover most of them. Tap one to practise.</p><div class="tiles">${PY_DSA.map(x=>tile('dsa',x)).join('')}</div></div>`;
 }
@@ -1130,6 +1166,7 @@ function renderSheet(){
   if(!sheet){el.hidden=true;el.innerHTML='';return}
   if(sheet.t==='lang'){renderLangSheet(el);return}
   if(sheet.t==='pyc'){renderPycSheet(el);return}
+  if(sheet.t==='ptask'){renderPtask(el);return}
   if(sheet.t==='pyai'){renderPyChat(el);return}
   if(sheet.t==='quiz'){renderQuiz(el);return}
   if(sheet.t==='tf'){renderTf(el);return}
@@ -1779,9 +1816,12 @@ document.addEventListener('click',async e=>{
   if(b.dataset.ptask){const P=planP(),day=planDays()[P.day],t=day&&day.tasks.find(x=>x.id===b.dataset.ptask);if(!t)return;P.done[day.i]=P.done[day.i]||{};
     if(P.done[day.i][t.id]){delete P.done[day.i][t.id];if(t.logged){for(let j=S.logs.length-1;j>=0;j--)if(S.logs[j].plan===day.i+'.'+t.id)S.logs.splice(j,1)}}
     else{P.done[day.i][t.id]=1;const lt={proj:'proj',mock:'mock',app:'app',iv:'iv',jv:'jv',lld:'lld',hld:'sd',lp:'lp',oa:'oa'}[t.kind]||null;if(lt){t.logged=1;for(let j=0;j<(t.kind==='app'?t.n||1:1);j++)S.logs.push({d:today(),t:lt,topic:t.topic||(t.kind==='proj'?t.text.slice(0,60):undefined),plan:day.i+'.'+t.id})}}
-    persist();return}
-  if(b.dataset.planlen){const P=planP();P.len=+b.dataset.planlen;planCache=null;persist();return}
-  if(b.dataset.plannext){const P=planP(),day=planDays()[P.day];if(!day||!mandDone(day))return;P.done[day.i]=P.done[day.i]||{};day.tasks.forEach(t=>{if(taskDone(day,t))P.done[day.i][t.id]=1});P.hist[day.i]=today();P.day=day.i+1;persist();const el=document.getElementById('plan');if(el&&el.scrollIntoView)el.scrollIntoView();return}
+    persist();if(b.dataset.fromsheet&&sheet&&sheet.t==='ptask')renderSheet();return}
+  if(b.dataset.plansel!==undefined){planSel=+b.dataset.plansel;if(planSel===planP().day)planSel=null;render();const el=document.getElementById('plan');if(el&&el.scrollIntoView&&b.closest('details'))el.scrollIntoView();return}
+  if(b.dataset.planweek){const L=planLen(),cur=planSel!=null?planSel:planP().day;planSel=Math.max(0,Math.min(L-1,Math.floor(cur/7)*7+7*(+b.dataset.planweek)));if(planSel===planP().day)planSel=null;render();return}
+  if(b.dataset.ptopen){const [d,id]=b.dataset.ptopen.split('|');sheet={t:'ptask',day:+d,id};renderSheet();return}
+  if(b.dataset.planlen){const P=planP();P.len=+b.dataset.planlen;planCache=null;planSel=null;persist();return}
+  if(b.dataset.plannext){const P=planP(),day=planDays()[P.day];if(!day||!mandDone(day))return;P.done[day.i]=P.done[day.i]||{};day.tasks.forEach(t=>{if(taskDone(day,t))P.done[day.i][t.id]=1});P.hist[day.i]=today();P.day=day.i+1;planSel=null;persist();const el=document.getElementById('plan');if(el&&el.scrollIntoView)el.scrollIntoView();return}
   if(b.dataset.wtest!==undefined){const day=planDays()[+b.dataset.wtest],t=day&&day.tasks.find(x=>x.kind==='wtest');if(t)startQuiz(t.qkey,t.text.replace(/ \(.*$/,''),weekQs(t.keys));return}
   if(b.dataset.pyc){if(busy)return;sheet={t:'pyc',key:b.dataset.pyc};pyc=null;chat=[];convo=[];S.pyAt=b.dataset.pyc;persist();renderSheet();return}
   if(b.dataset.pycopt!==undefined){pycAnswer(+b.dataset.pycopt);return}
